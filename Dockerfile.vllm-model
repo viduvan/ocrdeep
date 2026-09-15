@@ -1,5 +1,5 @@
 
-FROM vllm/vllm-openai:v0.16.0
+FROM vllm/vllm-openai:v0.11.2
 
 # Set environment variables for HuggingFace cache
 ENV HF_HOME=/opt/models
@@ -11,11 +11,11 @@ RUN mkdir -p /opt/models
 # Install huggingface_hub to download model
 RUN pip install huggingface_hub
 
-# Pre-download the model into the image
-# This adds size to the image but eliminates runtime downloads
+# Pre-download the olmOCR model into the image
+# olmOCR-2-7B-1025-FP8 (~8GB FP8 weights)
 RUN python3 -c "from huggingface_hub import snapshot_download; \
     import os; \
-    model = 'deepseek-ai/DeepSeek-OCR'; \
+    model = 'allenai/olmOCR-2-7B-1025-FP8'; \
     print(f'Downloading model: {model}...'); \
     snapshot_download(model, cache_dir='/opt/models', token=False); \
     print(f'Model {model} successfully downloaded and cached in image')"
@@ -24,6 +24,6 @@ RUN python3 -c "from huggingface_hub import snapshot_download; \
 RUN ls -la /opt/models
 
 # Usage:
-# When running this image, mount a volume to /opt/models isn't strictly necessary 
-# if you want to use the baked-in model, but vLLM might need write access.
-# docker run --gpus all -p 8000:8000 this-image --model deepseek-ai/DeepSeek-OCR
+# docker run --gpus all -p 8000:8000 this-image \
+#   --model allenai/olmOCR-2-7B-1025-FP8 --trust-remote-code \
+#   --max-model-len 8192 --gpu-memory-utilization 0.85

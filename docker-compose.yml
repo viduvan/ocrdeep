@@ -16,7 +16,7 @@ services:
       # Command points to the baked-in model path
       # Note: caching mechanism in vllm/huggingface will find it in HF_HOME
     command: >
-      --model deepseek-ai/DeepSeek-OCR --trust-remote-code --max-model-len 4096 --dtype auto --gpu-memory-utilization 0.85 --host 0.0.0.0 --port 8000
+      --model allenai/olmOCR-2-7B-1025-FP8 --trust-remote-code --max-model-len 8192 --dtype auto --gpu-memory-utilization 0.85 --host 0.0.0.0 --port 8000
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8000/v1/models" ]
       interval: 30s
@@ -46,7 +46,7 @@ services:
       - ./src:/app/src
     environment:
       - VLLM_HOST=http://vllm:8000/v1
-      - VLLM_MODEL=deepseek-ai/DeepSeek-OCR
+      - VLLM_MODEL=allenai/olmOCR-2-7B-1025-FP8
       # FPT Cloud LLM — reads from .env file
       - FPT_API_KEY=${FPT_API_KEY:-}
       - FPT_API_BASE=${FPT_API_BASE:-https://mkp-api.fptcloud.com/v1}

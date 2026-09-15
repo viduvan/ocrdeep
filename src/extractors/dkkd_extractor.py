@@ -43,16 +43,24 @@ FIELD EXTRACTION GUIDE:
 
 Doanh nghiệp (Enterprise info):
 - maSoDoanhNghiep: Look for "Mã số doanh nghiệp:", "Mã số thuế:", "MST:" — typically 10 digits
-- tenDoanhNghiep: Look for "Tên doanh nghiệp:", "Tên công ty:" — uppercase Vietnamese company name
-- tenDoanhNghiepEn: Look for "Tên giao dịch:", "Tên nước ngoài:", "Tên tiếng Anh:" — English name
-- tenDoanhNghiepVietTat: Look for "Tên viết tắt:"
+- tenDoanhNghiep: Look for these labels IN PRIORITY ORDER:
+    1. "Tên công ty viết bằng tiếng Việt:" (NEW FORMAT — most precise, used in recent ĐKKD)
+    2. "Tên doanh nghiệp:" (OLD FORMAT)
+    3. "Tên công ty:" (SHORT FORMAT — only if above not found)
+  ⚠ IMPORTANT: The document TITLE line (e.g. "GIẤY CHỨNG NHẬN ĐĂNG KÝ DOANH NGHIỆP CÔNG TY TRÁCH NHIỆM HỮU HẠN...") is the document TYPE header — do NOT use this as tenDoanhNghiep.
+  ⚠ The company name is ALWAYS found after the explicit label line, not in the header.
+- tenDoanhNghiepEn: Look for:
+    1. "Tên công ty viết bằng tiếng nước ngoài:" (NEW FORMAT)
+    2. "Tên giao dịch:", "Tên nước ngoài:", "Tên tiếng Anh:" (OLD FORMAT)
+- tenDoanhNghiepVietTat: Look for "Tên công ty viết tắt:", "Tên viết tắt:"
 - loaiHinhDoanhNghiep: Look for "Loại hình doanh nghiệp:", "Loại hình:" — e.g., "Công ty cổ phần", "Công ty TNHH hai thành viên trở lên"
-- diaChi: Look for "Địa chỉ trụ sở chính:", "Địa chỉ:" — full address text
+  Alternatively: extract from the document title "GIẤY CHỨNG NHẬN ĐĂNG KÝ DOANH NGHIỆP [TYPE]" if no explicit label found.
+- diaChi: Look for "Địa chỉ trụ sở chính:", "Địa chỉ:" — full address text (single line after label)
 - dienThoai: Look for "Điện thoại:", "Tel:", "Phone:"
-- email: Look for "Email:", "E-mail:"
-- fax: Look for "Fax:"
-- website: Look for "Website:", "Web:"
-- vonDieuLe: Look for "Vốn điều lệ:" — keep full text including đồng/VND
+- email: Look for "Email:", "E-mail:" — extract only a valid email address (xxx@xxx.xxx format), return null if garbled
+- fax: Look for "Fax:", "Số Fax:"
+- website: Look for "Website:", "Web:" — extract only a valid URL, return null if garbled
+- vonDieuLe: Look for "Vốn điều lệ:" — keep full text including đồng/VND. If the line is garbled (merged with other fields), look for a number followed by đồng/VND anywhere on the same block.
 - menhGiaCoPhan: Look for "Mệnh giá cổ phần:" — for joint-stock companies
 - tongSoCoPhan: Look for "Tổng số cổ phần:" — for joint-stock companies
 

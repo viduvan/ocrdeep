@@ -25,7 +25,7 @@ FROM python:3.11-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     VLLM_HOST=http://vllm:8000/v1 \
-    VLLM_MODEL=deepseek-ai/DeepSeek-OCR
+    VLLM_MODEL=allenai/olmOCR-2-7B-1025-FP8
 
 # Set working directory
 WORKDIR /app
@@ -34,6 +34,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     curl \
     libreoffice-writer \
+    poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy Python dependencies from builder
