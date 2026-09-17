@@ -60,7 +60,7 @@ Doanh nghiệp (Enterprise info):
 - email: Look for "Email:", "E-mail:" — extract only a valid email address (xxx@xxx.xxx format), return null if garbled
 - fax: Look for "Fax:", "Số Fax:"
 - website: Look for "Website:", "Web:" — extract only a valid URL, return null if garbled
-- vonDieuLe: Look for "Vốn điều lệ:" — keep full text including đồng/VND. If the line is garbled (merged with other fields), look for a number followed by đồng/VND anywhere on the same block.
+- vonDieuLe: Look for "Vốn điều lệ:" — keep full text including đồng/VND.
 - menhGiaCoPhan: Look for "Mệnh giá cổ phần:" — for joint-stock companies
 - tongSoCoPhan: Look for "Tổng số cổ phần:" — for joint-stock companies
 

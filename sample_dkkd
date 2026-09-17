@@ -1,0 +1,48 @@
+{
+  "status": 200,
+  "_meta": {
+    "filename": "230104 GPKD 0314353510 L3.pdf",
+    "page_count": 2,
+    "duration_sec": 24.157,
+    "extraction_method": "regex_fallback"
+  },
+  "raw_text": "--- PAGE 1 ---\nGIẤY CHỨNG NHẬN ĐĂNG KÝ DOANH NGHIỆP\nCÔNG TY TRÁCH NHIỆM HỮU HẠN HAI THÀNH VIÊN TRỞ LÊN\n\nMã số doanh nghiệp: 0314353510\nĐăng ký lần đầu: ngày 17 tháng 04 năm 2017\nĐăng ký thay đổi lần thứ: 3, ngày 04 tháng 01 năm 2023\n\n1. Tên công ty\nTên công ty viết bằng tiếng Việt: CÔNG TY TNHH THƯƠNG MẠI ĐẦU TƯ MCO\nTên công ty viết bằng tiếng nước ngoài: MCO INVESTMENT TRADING COMPANY LIMITED\nTên công ty viết tắt: MCO IT CO.,LTD\n\n2. Địa chỉ trụ sở chính\n418/2E Nguyễn Kiệm, Phường 03, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam\nĐiện thoại: 0932171209\nFax:\nEmail:\nWebsite:\n\n3. Vốn điều lệ\n4.000.000.000 đồng\nBằng chữ: Bốn tỷ đồng\n\n4. Danh sách thành viên góp vốn\n\n<table>\n  <tr>\n    <th>STT</th>\n    <th>Tên thành viên</th>\n    <th>Quốc tịch</th>\n    <th>Địa chỉ liên lạc đối với cá nhân; địa chỉ trụ sở chính đối với tổ chức</th>\n    <th>Phần vốn góp (VNĐ và giá trị tương đương theo đơn vị tiền nước ngoài, nếu có)</th>\n    <th>Tỷ lệ (%)</th>\n    <th>Số Giấy tờ pháp lý của cá nhân; Mã số doanh nghiệp đối với doanh nghiệp; Số Giấy tờ pháp lý của tổ chức</th>\n    <th>Ghi chú</th>\n  </tr>\n  <tr>\n    <td>1</td>\n    <td>PHAN TRẦN ANH QUÂN</td>\n    <td>Việt Nam</td>\n    <td>418/2E Nguyễn Kiệm, Phường 03, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam</td>\n    <td>2.520.000.000</td>\n    <td>63,000</td>\n    <td>079080030914</td>\n    <td></td>\n  </tr>\n</table>\n\n--- PAGE 2 ---\n<table>\n  <tr>\n    <th>2</th>\n    <th>NGUYỄN THỦY NGÂN</th>\n    <th>Việt Nam</th>\n    <th>26 Nguyễn Văn Đậu, Phường 05, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam</th>\n    <th>1.080.000.000</th>\n    <th>27,000</th>\n    <th>079180029105</th>\n  </tr>\n  <tr>\n    <th>3</th>\n    <th>TRẦN THỊ THANH</th>\n    <th>Việt Nam</th>\n    <th>418/2E Nguyễn Kiệm, Phường 03, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam</th>\n    <th>400.000.000</th>\n    <th>10,000</th>\n    <th>079157027910</th>\n  </tr>\n</table>\n\n5. Người đại diện theo pháp luật của công ty\n* Họ và tên: PHAN TRẦN ANH QUÂN\nGiới tính: Nam\nChức danh: Giám đốc\nSinh ngày: 26/01/1980\nDân tộc: Kinh\nQuốc tịch: Việt Nam\nLoại giấy tờ pháp lý của cá nhân: Thẻ căn cước công dân\nSố giấy tờ pháp lý của cá nhân: 079080030914\nNgày cấp: 28/10/2022\nNơi cấp: Cục Cảnh sát QLHC về TTXH\nĐịa chỉ thường trú: 418/2E Nguyễn Kiệm, Phường 03, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam\nĐịa chỉ liên lạc: 418/2E Nguyễn Kiệm, Phường 03, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam\n\nTRƯỞNG PHÒNG\nPHÓ TRƯỞNG PHÒNG\nNguyễn Trung Chánh",
+  "data": {
+    "maSoDoanhNghiep": "0314353510",
+    "tenDoanhNghiep": "CÔNG TY TNHH THƯƠNG MẠI ĐẦU TƯ MCO",
+    "tenDoanhNghiepEn": "MCO INVESTMENT TRADING COMPANY LIMITED",
+    "tenDoanhNghiepVietTat": "MCO IT CO.,LTD",
+    "loaiHinhDoanhNghiep": null,
+    "diaChi": "418/2E Nguyễn Kiệm, Phường 03, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam",
+    "dienThoai": "0932171209",
+    "email": null,
+    "fax": "Email:",
+    "website": null,
+    "ngayDangKy": "17/04/2017",
+    "lanDangKy": "3",
+    "ngayThayDoi": "04/01/2023",
+    "noiCapDkkd": null,
+    "vonDieuLe": "4.000.000.000 đồng",
+    "menhGiaCoPhan": null,
+    "tongSoCoPhan": null,
+    "nguoiDaiDienPhapLuat": [
+      {
+        "hoVaTen": "PHAN TRẦN ANH QUÂN",
+        "gioiTinh": "Nam",
+        "chucDanh": "Giám đốc",
+        "ngaySinh": "26/01/1980",
+        "quocTich": "Việt Nam",
+        "danToc": "Kinh",
+        "loaiGiayTo": "Thẻ căn cước công dân",
+        "soGiayTo": "079080030914",
+        "ngayCap": "28/10/2022",
+        "noiCap": "Cục Cảnh sát QLHC về TTXH",
+        "noiDkHktt": null,
+        "diaChiTt": "418/2E Nguyễn Kiệm, Phường 03, Quận Phú Nhuận, Thành phố Hồ Chí Minh, Việt Nam",
+        "chiTietDiaChiTt": null
+      }
+    ],
+    "chiTietDiaChi": null,
+    "thanhVienGopVon": []
+  }
+}

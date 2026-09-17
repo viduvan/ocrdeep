@@ -21,7 +21,8 @@ from typing import List, Optional
 from src.schemas.business_registration import (
     BusinessRegistration,
     LegalRepresentative,
-    CapitalContributor,
+    ThanhVienGopVon,
+    TableEntry,
 )
 
 
@@ -343,10 +344,11 @@ def _parse_legal_representatives(text: str) -> List[LegalRepresentative]:
 
 # ── Capital contributors table parser ─────────────────────────────────────────
 
-def _parse_capital_contributors(text: str) -> List[CapitalContributor]:
+def _parse_capital_contributors(text: str) -> ThanhVienGopVon:
     """
     Extract capital contributors from the table section.
     Table: STT | Tên thành viên | Quốc tịch | Địa chỉ | Phần vốn góp | Tỷ lệ | Số GTPL | Ghi chú
+    Returns ThanhVienGopVon in FE contract format: { Tables: [{ TableJson: {...} }] }
     """
     contributors = []
 
@@ -358,7 +360,7 @@ def _parse_capital_contributors(text: str) -> List[CapitalContributor]:
         re.IGNORECASE | re.DOTALL,
     ))
     if not section_matches:
-        return contributors
+        return ThanhVienGopVon()
 
     # Use the LAST found section (avoids orphan duplicate tables at page top)
     table_text = section_matches[-1].group(1)
@@ -389,37 +391,41 @@ def _parse_capital_contributors(text: str) -> List[CapitalContributor]:
             if not name:
                 continue
 
-            contrib = CapitalContributor(
-                stt=stt_val,
-                tenThanhVien=name,
-                quocTich=_clean_value(cells[2]),
-                diaChiLienLac=_clean_value(cells[3]),
-                phanVonGop=_clean_value(cells[4]),
-                tyLe=_clean_value(cells[5]),
-                soGiayToPhapLy=_clean_value(cells[6]),
-                ghiChu=_clean_value(cells[7]) if len(cells) > 7 else None,
-            )
+            contrib = {
+                "stt": stt_val,
+                "tenThanhVien": name,
+                "quocTich": _clean_value(cells[2]),
+                "diaChiLienLac": _clean_value(cells[3]),
+                "phanVonGop": _clean_value(cells[4]),
+                "tyLe": _clean_value(cells[5]),
+                "soGiayToPhapLy": _clean_value(cells[6]),
+                "ghiChu": _clean_value(cells[7]) if len(cells) > 7 else None,
+            }
             contributors.append(contrib)
 
         if contributors:
-            return contributors
+            tables = [TableEntry(TableJson=c) for c in contributors]
+            return ThanhVienGopVon(Tables=tables)
 
     # Strategy 2: Numbered rows in plain text
     row_pattern = re.compile(r'^(\d+)[.\s]+(.+?)$', re.MULTILINE)
     for stt_str, content in row_pattern.findall(table_text):
-        contrib = CapitalContributor()
+        contrib = {}
         try:
-            contrib.stt = int(stt_str)
+            contrib["stt"] = int(stt_str)
         except ValueError:
             pass
-        contrib.tenThanhVien = _clean_value(content)
+        contrib["tenThanhVien"] = _clean_value(content)
         m = re.search(r'(\d+[\.,]?\d*)\s*%', content)
         if m:
-            contrib.tyLe = m.group(0).strip()
-        if contrib.tenThanhVien:
+            contrib["tyLe"] = m.group(0).strip()
+        if contrib.get("tenThanhVien"):
             contributors.append(contrib)
 
-    return contributors
+    if contributors:
+        tables = [TableEntry(TableJson=c) for c in contributors]
+        return ThanhVienGopVon(Tables=tables)
+    return ThanhVienGopVon()
 
 
 # ── Main public API ────────────────────────────────────────────────────────────

@@ -1,8 +1,8 @@
 # src/api_server.py
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.openapi.utils import get_openapi
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Dict, Any, List, Optional
 from pathlib import Path
 import uuid
@@ -1053,26 +1053,188 @@ async def detect_bill_of_lading_ocr(
 
 
 # ============================================
+# DKKD HELPERS — LLM output → FE format transform
+# ============================================
+
+def _parse_vn_address(addr: str) -> dict:
+    """
+    Parse a Vietnamese address string into structured components.
+    Returns { country, province, provinceCode, district, ward, street }.
+    Best-effort — complex addresses may not fully parse.
+    """
+    if not addr or not addr.strip():
+        return None
+
+    result = {"country": "Việt Nam", "province": None, "provinceCode": None,
+              "district": None, "ward": None, "street": None}
+
+    import re
+    addr = addr.strip().rstrip(",").strip()
+
+    # Remove trailing ", Việt Nam"
+    addr = re.sub(r',?\s*Việt\s*Nam\s*$', '', addr, flags=re.IGNORECASE).strip()
+
+    # Extract province/city (Thành phố / Tỉnh — usually last segment)
+    province_m = re.search(
+        r'(?:,\s*)?(?:Thành phố|Tỉnh|TP\.?)\s+(.+?)$', addr, re.IGNORECASE
+    )
+    if province_m:
+        result["province"] = province_m.group(1).strip()
+        addr = addr[:province_m.start()].rstrip(",").strip()
+
+    # Extract district (Quận / Huyện / Thị xã)
+    district_m = re.search(
+        r'(?:,\s*)?(?:Quận|Huyện|Thị xã|TX\.?)\s+(.+?)$', addr, re.IGNORECASE
+    )
+    if district_m:
+        result["district"] = district_m.group(1).strip()
+        addr = addr[:district_m.start()].rstrip(",").strip()
+
+    # Extract ward (Phường / Xã / Thị trấn)
+    ward_m = re.search(
+        r'(?:,\s*)?(?:Phường|Xã|Thị trấn|TT\.?)\s+(.+?)$', addr, re.IGNORECASE
+    )
+    if ward_m:
+        result["ward"] = ward_m.group(1).strip()
+        addr = addr[:ward_m.start()].rstrip(",").strip()
+
+    # Remaining = street address
+    if addr.strip():
+        result["street"] = addr.strip()
+
+    return result
+
+
+def _transform_llm_to_fe_format(llm_data: dict) -> dict:
+    """
+    Transform flat LLM extraction output into FE-compatible schema format.
+
+    Key transformations:
+    1. thanhVienGopVon: array → { Tables: [{ TableJson: {...} }] }
+    2. diaChi → chiTietDiaChi (structured address breakdown)
+    3. nguoiDaiDienPhapLuat.noiDkHktt → chiTietNoiDkHktt
+    4. nguoiDaiDienPhapLuat.diaChiTt → chiTietDiaChiTt
+    """
+    data = dict(llm_data)  # shallow copy
+
+    # ── 1. thanhVienGopVon: flat array → Tables wrapper ──
+    tvgv = data.get("thanhVienGopVon")
+    if isinstance(tvgv, list):
+        # LLM returns array → wrap into FE format
+        tables = [{"TableJson": item if isinstance(item, dict) else {}} for item in tvgv]
+        data["thanhVienGopVon"] = {"Tables": tables if tables else [{"TableJson": {}}]}
+    elif tvgv is None:
+        data["thanhVienGopVon"] = {"Tables": [{"TableJson": {}}]}
+
+    # ── 2. chiTietDiaChi: parse from diaChi ──
+    if not data.get("chiTietDiaChi") and data.get("diaChi"):
+        parsed = _parse_vn_address(data["diaChi"])
+        if parsed:
+            data["chiTietDiaChi"] = parsed
+
+    # ── 3. nguoiDaiDienPhapLuat: add structured addresses ──
+    reps = data.get("nguoiDaiDienPhapLuat", [])
+    if isinstance(reps, list):
+        for rep in reps:
+            if not isinstance(rep, dict):
+                continue
+            # chiTietNoiDkHktt from noiDkHktt
+            if not rep.get("chiTietNoiDkHktt") and rep.get("noiDkHktt"):
+                parsed = _parse_vn_address(rep["noiDkHktt"])
+                if parsed:
+                    rep["chiTietNoiDkHktt"] = parsed
+            # chiTietDiaChiTt from diaChiTt
+            if not rep.get("chiTietDiaChiTt") and rep.get("diaChiTt"):
+                parsed = _parse_vn_address(rep["diaChiTt"])
+                if parsed:
+                    rep["chiTietDiaChiTt"] = parsed
+
+    return data
+
+
+# ============================================
 # DKKD OCR ENDPOINT (Giấy Đăng Ký Kinh Doanh)
 # ============================================
+
+class DKKDResponse(BaseModel):
+    """Response envelope for /ocr-dkkd — format thống nhất với FE."""
+    status: int = Field(..., description="HTTP-style status code: 200 = success, 500 = error")
+    message: str = Field(..., description="Status message")
+    data: Optional[Any] = Field(None, description="Structured extraction result — see BusinessRegistration schema")
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "status": 200,
+                "message": "Thành công",
+                "data": {
+                    "maSoDoanhNghiep": "0104128565",
+                    "loaiHinhDoanhNghiep": "công ty trách nhiệm hữu hạn",
+                    "ngayDangKy": "13/08/2009",
+                    "lanDangKy": "21",
+                    "ngayThayDoi": "28/03/2019",
+                    "tenDoanhNghiep": "CÔNG TY TNHH HỆ THỐNG THÔNG TIN FPT",
+                    "tenDoanhNghiepEn": "FPT INFORMATION SYSTEM CORPORATION",
+                    "tenDoanhNghiepVietTat": "FIS., CORP",
+                    "diaChi": "Tầng 22 tòa nhà Keangnam Landmark72, E6 đường Phạm Hùng, Phường Mễ Trì, Quận Nam Từ Liêm, Thành phố Hà Nội, Việt Nam",
+                    "dienThoai": "84-4-35626000",
+                    "email": "contact@fis.com.vn",
+                    "fax": "84-4-35624850",
+                    "website": "www.fis.com.vn",
+                    "vonDieuLe": "850000000000",
+                    "menhGiaCoPhan": "",
+                    "tongSoCoPhan": "",
+                    "thanhVienGopVon": {"Tables": [{"TableJson": {}}]},
+                    "maSoThueHkd": "0104128565",
+                    "nguoiDaiDienPhapLuat": [
+                        {
+                            "hoVaTen": "DƯƠNG DŨNG TRIỀU",
+                            "gioiTinh": "Nam",
+                            "chucDanh": "Chủ tịch hội đồng thành viên",
+                            "ngaySinh": "10/06/1973",
+                            "quocTich": "Việt Nam",
+                            "danToc": "Kinh",
+                            "loaiGiayTo": "CMND",
+                            "soGiayTo": "011674617",
+                            "ngayCap": "07/06/2007",
+                            "noiCap": "Công an Thành phố Hà Nội",
+                            "noiDkHktt": "C9, Tập thể Đại hoc Xây Dựng, Tổ 3, Phường Phương Liệt, Quận Thanh Xuân, Hà Nội",
+                            "chiTietNoiDkHktt": {"country": "Việt Nam", "province": "Hà Nội", "provinceCode": "101", "district": "Thanh Xuân", "ward": "Phương Liệt", "street": "C9 Tập Thể Đại Hoc Xây Dựng Tổ 3"},
+                            "diaChiTt": "E2301, Golden Westlake, Hoàng Hoa Thám, Phường Ngọc Hà, Quận Ba Đình, Hà Nội",
+                            "chiTietDiaChiTt": {"country": "Việt Nam", "province": "Hà Nội", "provinceCode": "101", "district": "Ba Đình", "ward": "Ngọc Hà", "street": "E2301 Golden Westlake Hoàng Hoa Thám"},
+                        }
+                    ],
+                    "chiTietDiaChi": {"country": "Việt Nam", "province": "Hà Nội", "provinceCode": "101", "district": "Từ Liêm", "ward": "Mễ Trì", "street": "Tầng 22 Tòa Nhà Keangnam Landmark72 E6 Đường Phạm Hùng"},
+                    "noiCapDkkd": "SKHĐT",
+                    "noiCapDkkd2": "",
+                }
+            }
+        }
+    }
 
 @app.post(
     "/ocr-dkkd",
     summary="OCR Giấy đăng ký kinh doanh (Business Registration Certificate)",
+    response_model=DKKDResponse,
+    responses={
+        200: {
+            "description": "Successful OCR and extraction",
+            "content": {"application/json": {"example": DKKDResponse.model_config["json_schema_extra"]["example"]}},
+        },
+        400: {"description": "Invalid file type or no file uploaded"},
+        500: {"description": "Internal server error during OCR or extraction"},
+    },
 )
 async def detect_dkkd_ocr(
-    file: UploadFile = File(...),
-    per_file_timeout: int = Form(config.OCR_TIMEOUT_SECONDS),
+    file: UploadFile = File(..., description="PDF, DOC, or DOCX file of the business registration certificate"),
+    per_file_timeout: int = Form(config.OCR_TIMEOUT_SECONDS, description="Max OCR wait time in seconds"),
 ):
     """
     OCR a Vietnamese Business Registration Certificate (Giấy ĐKKD).
 
-    - Always OCRs ALL pages (typically 2 pages):
-        * Page 1: enterprise info + legal representatives
-        * Page 2: capital contributors table (Danh sách thành viên góp vốn)
+    - Always OCRs ALL pages (typically 2 pages)
     - LLM extraction first (FPT Cloud Qwen3-32B), regex fallback if LLM fails
-    - Returns JSON compatible with BE Spring Boot OcrCorporateBussinessResponse:
-      { "status": 200, "data": { ...BusinessRegistration fields... } }
+    - Returns JSON: { "status": 200, "message": "Thành công", "data": { ...fields... } }
 
     Accepted file types: PDF, DOC, DOCX
     """
@@ -1086,7 +1248,7 @@ async def detect_dkkd_ocr(
     if not file.filename.lower().endswith((".pdf", ".doc", ".docx")):
         raise HTTPException(
             status_code=400,
-            detail="Unsupported file type. Use PDF, DOC, or DOCX."
+            detail="Unsupported file type. Use PDF, DOC, or DOCX.",
         )
 
     session_id = str(uuid.uuid4())
@@ -1100,12 +1262,12 @@ async def detect_dkkd_ocr(
     file_start_time = time.time()
 
     try:
-        # ---- OCR ALL PAGES (no page selection) ----
+        # ---- OCR ALL PAGES ----
         ocr_result = run_vision_ocr(
             str(temp_file),
             model_name=config.VLLM_MODEL,
-            ocr_mode="plain",   # plain OCR — LLM handles structured extraction
-            pages=None,         # always process all pages
+            ocr_mode="plain",
+            pages=None,
             timeout_seconds=per_file_timeout,
         )
 
@@ -1120,10 +1282,11 @@ async def detect_dkkd_ocr(
         )
 
         # ---- LLM extraction (primary) ----
-        extraction_method = "llm"
         llm_result = extract_dkkd_llm(raw_text, model=None)
 
         if llm_result is not None:
+            # Transform flat LLM output → FE schema format
+            llm_result = _transform_llm_to_fe_format(llm_result)
             try:
                 biz = BusinessRegistration(**llm_result)
             except Exception as e:
@@ -1132,47 +1295,26 @@ async def detect_dkkd_ocr(
 
         # ---- Regex fallback ----
         if llm_result is None:
-            extraction_method = "regex_fallback"
             logger.info(f"[DKKD] LLM failed — using regex fallback for {file.filename}")
             biz = parse_dkkd(raw_text)
 
-        # ---- Build response ----
-        # Response format: { status, data } — compatible with BE Spring Boot OcrServiceImpl parser
-        result_data = {
-            "status": 200,
-            # Debug metadata (stripped by BE, kept for ocr-deep debugging)
-            "_meta": {
-                "filename": file.filename,
-                "page_count": page_count,
-                "duration_sec": duration,
-                "extraction_method": extraction_method,
-            },
-            # raw_text: full OCR output (all pages) — for debugging & local parser/LLM testing
-            "raw_text": raw_text,
-            "data": biz.model_dump(),
-        }
+        # ---- Build response (FE contract: { status, message, data }) ----
+        biz_data = biz.model_dump()
 
+        # Auto-fill maSoThueHkd = maSoDoanhNghiep if not set
+        if not biz_data.get("maSoThueHkd") and biz_data.get("maSoDoanhNghiep"):
+            biz_data["maSoThueHkd"] = biz_data["maSoDoanhNghiep"]
+
+        message = "Thành công"
         if timed_out:
-            result_data["_meta"]["warning"] = (
-                f"OCR timeout — partial results (limit: {per_file_timeout}s)"
-            )
+            message = f"Thành công (cảnh báo: OCR timeout, limit: {per_file_timeout}s)"
 
-        return result_data
+        return {"status": 200, "message": message, "data": biz_data}
 
     except Exception as e:
         elapsed = time.time() - file_start_time
         logger.error(f"[DKKD] Unexpected error for {file.filename}: {e}", exc_info=True)
-        return {
-            "status": 500,
-            "error": str(e),
-            "_meta": {
-                "filename": file.filename,
-                "duration_sec": round(elapsed, 2),
-            },
-            "raw_text": raw_text if 'raw_text' in locals() else None,
-            "data": None,
-        }
-
+        return {"status": 500, "message": f"Lỗi xử lý: {str(e)}", "data": None}
 
 
 # FILE ACCESS (DEBUG)
