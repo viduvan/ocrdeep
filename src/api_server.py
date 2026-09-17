@@ -1149,7 +1149,272 @@ def _transform_llm_to_fe_format(llm_data: dict) -> dict:
                 if parsed:
                     rep["chiTietDiaChiTt"] = parsed
 
+    # ── 4. Post-process: split concatenated fields ──
+    # Vietnamese ĐKKD documents often put multiple fields on the same line:
+    #   "Sinh ngày: 10/06/1973    Dân tộc: Kinh    Quốc tịch: Việt Nam"
+    # LLM grabs everything after the label → need to split.
+
+    import re
+
+    # ── 4a. dienThoai: split out fax ──
+    phone = data.get("dienThoai") or ""
+    if phone and re.search(r'Fax\s*:', phone, re.IGNORECASE):
+        parts = re.split(r'\s+Fax\s*:\s*', phone, maxsplit=1, flags=re.IGNORECASE)
+        data["dienThoai"] = parts[0].strip().rstrip(",;") if parts[0].strip() else None
+        if len(parts) > 1 and not data.get("fax"):
+            fax_val = parts[1].strip().rstrip(",;")
+            # Also split out website if embedded
+            web_m = re.split(r'\s+(?:Website|Web)\s*:\s*', fax_val, maxsplit=1, flags=re.IGNORECASE)
+            data["fax"] = web_m[0].strip() if web_m[0].strip() else None
+            if len(web_m) > 1 and not data.get("website"):
+                data["website"] = web_m[1].strip() or None
+
+    # ── 4b. dienThoai: also split out website if no fax ──
+    phone2 = data.get("dienThoai") or ""
+    if phone2 and re.search(r'Website\s*:', phone2, re.IGNORECASE):
+        parts = re.split(r'\s+(?:Website|Web)\s*:\s*', phone2, maxsplit=1, flags=re.IGNORECASE)
+        data["dienThoai"] = parts[0].strip().rstrip(",;") if parts[0].strip() else None
+        if len(parts) > 1 and not data.get("website"):
+            data["website"] = parts[1].strip() or None
+    # ── 4c. email: split out website ──
+    email_val = data.get("email") or ""
+    if email_val and re.search(r'Website\s*:', email_val, re.IGNORECASE):
+        parts = re.split(r'\s+(?:Website|Web)\s*:\s*', email_val, maxsplit=1, flags=re.IGNORECASE)
+        data["email"] = parts[0].strip().rstrip(",;") if parts[0].strip() else None
+        if len(parts) > 1 and not data.get("website"):
+            data["website"] = parts[1].strip() or None
+
+    # ── 4d. nguoiDaiDienPhapLuat: split concatenated fields ──
+    reps2 = data.get("nguoiDaiDienPhapLuat", [])
+    if isinstance(reps2, list):
+        for rep in reps2:
+            if not isinstance(rep, dict):
+                continue
+
+            # hoVaTen: "DƯƠNG DŨNG TRIỆU                Giới tính: Nam"
+            ht = rep.get("hoVaTen") or ""
+            if ht and re.search(r'Giới\s*tính\s*:', ht, re.IGNORECASE):
+                parts = re.split(r'\s+Giới\s*tính\s*:\s*', ht, maxsplit=1, flags=re.IGNORECASE)
+                rep["hoVaTen"] = parts[0].strip() if parts[0].strip() else None
+                if len(parts) > 1 and not rep.get("gioiTinh"):
+                    rep["gioiTinh"] = parts[1].strip() or None
+
+            # ngaySinh: "10/06/1973    Dân tộc: Kinh    Quốc tịch: Việt Nam"
+            ns = rep.get("ngaySinh") or ""
+            if ns and re.search(r'(?:Dân tộc|Quốc tịch)', ns, re.IGNORECASE):
+                # Extract date (first dd/MM/yyyy pattern)
+                date_m = re.match(r'(\d{1,2}/\d{1,2}/\d{4})', ns)
+                if date_m:
+                    rep["ngaySinh"] = date_m.group(1)
+                # Extract danToc
+                dt_m = re.search(r'Dân\s*tộc\s*:\s*(\S+)', ns, re.IGNORECASE)
+                if dt_m and not rep.get("danToc"):
+                    rep["danToc"] = dt_m.group(1).strip()
+                # Extract quocTich
+                qt_m = re.search(r'Quốc\s*tịch\s*:\s*(.+?)(?:\s{2,}|$)', ns, re.IGNORECASE)
+                if qt_m and not rep.get("quocTich"):
+                    rep["quocTich"] = qt_m.group(1).strip()
+
+            # ngayCap: "07/06/2007    Nơi cấp: Công an Thành phố Hà Nội"
+            nc = rep.get("ngayCap") or ""
+            if nc and re.search(r'Nơi cấp', nc, re.IGNORECASE):
+                date_m = re.match(r'(\d{1,2}/\d{1,2}/\d{4})', nc)
+                if date_m:
+                    rep["ngayCap"] = date_m.group(1)
+                nc_m = re.search(r'Nơi\s*cấp\s*:\s*(.+?)$', nc, re.IGNORECASE)
+                if nc_m and not rep.get("noiCap"):
+                    rep["noiCap"] = nc_m.group(1).strip()
+
+            # soGiayTo: may be embedded in loaiGiayTo
+            # "Chứng minh nhân dân    Số giấy tờ: 011674617"
+            lg = rep.get("loaiGiayTo") or ""
+            if lg and re.search(r'Số\s*(?:giấy\s*tờ|CMND|CCCD)', lg, re.IGNORECASE):
+                parts = re.split(r'\s+Số\s*(?:giấy\s*tờ|CMND|CCCD)\s*:?\s*', lg, maxsplit=1, flags=re.IGNORECASE)
+                rep["loaiGiayTo"] = parts[0].strip() if parts[0].strip() else None
+                if len(parts) > 1 and not rep.get("soGiayTo"):
+                    rep["soGiayTo"] = parts[1].strip() or None
+
+            # Also try extracting loaiGiayTo from a combined line:
+            # "Loại giấy tờ pháp lý của cá nhân: Chứng minh nhân dân    Số giấy tờ pháp lý: 011674617"
+            if not rep.get("loaiGiayTo") and not rep.get("soGiayTo"):
+                # Check if soGiayTo has the combined line
+                sg = rep.get("soGiayTo") or ""
+                # Sometimes LLM puts it nowhere — we can't fix that without raw text
+
     return data
+
+
+def _postprocess_biz_data(biz_data: dict, raw_text: str) -> None:
+    """
+    Post-process biz_data dict AFTER model_dump().
+    Guaranteed to modify the final output dict directly.
+    
+    Handles:
+    1. Auto-fill maSoThueHkd
+    2. loaiHinhDoanhNghiep from raw_text header
+    3. diaChi from raw_text section 2
+    4. dienThoai/fax/email/website same-line splitting
+    5. nguoiDaiDienPhapLuat field splitting (hoVaTen, ngaySinh, ngayCap, loaiGiayTo)
+    6. chiTietDiaChi, chiTietNoiDkHktt, chiTietDiaChiTt address parsing
+    """
+    import re
+
+    logger.info("[DKKD-POSTPROCESS] ▶ ENTERED _postprocess_biz_data")
+    logger.info(f"[DKKD-POSTPROCESS] dienThoai BEFORE = {biz_data.get('dienThoai')!r}")
+    logger.info(f"[DKKD-POSTPROCESS] hoVaTen BEFORE = {(biz_data.get('nguoiDaiDienPhapLuat', [{}])[0] if biz_data.get('nguoiDaiDienPhapLuat') else {}).get('hoVaTen')!r}")
+
+    # ── 1. Auto-fill maSoThueHkd ──
+    if not biz_data.get("maSoThueHkd") and biz_data.get("maSoDoanhNghiep"):
+        biz_data["maSoThueHkd"] = biz_data["maSoDoanhNghiep"]
+
+    # ── 2. loaiHinhDoanhNghiep from raw_text header ──
+    if not biz_data.get("loaiHinhDoanhNghiep") and raw_text:
+        header_m = re.search(
+            r'GIẤY\s+CHỨNG\s+NHẬN\s+ĐĂNG\s+KÝ\s+DOANH\s+NGHIỆP\s*\n\s*(.+?)(?:\n|$)',
+            raw_text, re.IGNORECASE
+        )
+        if header_m:
+            type_text = header_m.group(1).strip()
+            if re.search(r'(?:CÔNG TY|DOANH NGHIỆP)', type_text, re.IGNORECASE):
+                biz_data["loaiHinhDoanhNghiep"] = type_text.lower()
+
+    # ── 3. diaChi from raw_text section 2 ──
+    if raw_text:
+        addr_m = re.search(
+            r'(?:2\.?\s*)?Địa chỉ trụ sở chính\s*\n\s*(.+?)(?:\n|$)',
+            raw_text, re.IGNORECASE
+        )
+        if addr_m:
+            section2_addr = addr_m.group(1).strip()
+            current_addr = biz_data.get("diaChi") or ""
+            if section2_addr and section2_addr != current_addr:
+                if re.search(r'(?:Phường|Quận|Thành phố|Tỉnh|Huyện)', section2_addr):
+                    biz_data["diaChi"] = section2_addr
+
+    # ── 4a. dienThoai: split out fax ──
+    phone = biz_data.get("dienThoai") or ""
+    if phone and re.search(r'Fax\s*:', phone, re.IGNORECASE):
+        parts = re.split(r'\s+Fax\s*:\s*', phone, maxsplit=1, flags=re.IGNORECASE)
+        biz_data["dienThoai"] = parts[0].strip().rstrip(",;") if parts[0].strip() else None
+        if len(parts) > 1 and not biz_data.get("fax"):
+            fax_val = parts[1].strip().rstrip(",;")
+            # Also split out website if embedded in fax line
+            web_parts = re.split(r'\s+(?:Website|Web)\s*:\s*', fax_val, maxsplit=1, flags=re.IGNORECASE)
+            biz_data["fax"] = web_parts[0].strip() if web_parts[0].strip() else None
+            if len(web_parts) > 1 and not biz_data.get("website"):
+                biz_data["website"] = web_parts[1].strip() or None
+
+    # ── 4b. dienThoai: split out website (if no fax) ──
+    phone2 = biz_data.get("dienThoai") or ""
+    if phone2 and re.search(r'Website\s*:', phone2, re.IGNORECASE):
+        parts = re.split(r'\s+(?:Website|Web)\s*:\s*', phone2, maxsplit=1, flags=re.IGNORECASE)
+        biz_data["dienThoai"] = parts[0].strip().rstrip(",;") if parts[0].strip() else None
+        if len(parts) > 1 and not biz_data.get("website"):
+            biz_data["website"] = parts[1].strip() or None
+
+    # ── 4c. email: split out website ──
+    email_val = biz_data.get("email") or ""
+    if email_val and re.search(r'Website\s*:', email_val, re.IGNORECASE):
+        parts = re.split(r'\s+(?:Website|Web)\s*:\s*', email_val, maxsplit=1, flags=re.IGNORECASE)
+        biz_data["email"] = parts[0].strip().rstrip(",;") if parts[0].strip() else None
+        if len(parts) > 1 and not biz_data.get("website"):
+            biz_data["website"] = parts[1].strip() or None
+
+    # ── 4d. website: fallback from raw_text ──
+    if not biz_data.get("website") and raw_text:
+        web_m = re.search(r'Website\s*:\s*(\S+)', raw_text, re.IGNORECASE)
+        if web_m:
+            biz_data["website"] = web_m.group(1).strip()
+
+    # ── 5. chiTietDiaChi: parse from diaChi ──
+    if not biz_data.get("chiTietDiaChi") and biz_data.get("diaChi"):
+        parsed = _parse_vn_address(biz_data["diaChi"])
+        if parsed:
+            biz_data["chiTietDiaChi"] = parsed
+
+    # ── 6. nguoiDaiDienPhapLuat: split concatenated fields + address parsing ──
+    reps = biz_data.get("nguoiDaiDienPhapLuat", [])
+    if isinstance(reps, list):
+        for rep in reps:
+            if not isinstance(rep, dict):
+                continue
+
+            # 6a. hoVaTen + gioiTinh on same line
+            ht = rep.get("hoVaTen") or ""
+            if ht and re.search(r'Giới\s*tính\s*:', ht, re.IGNORECASE):
+                parts = re.split(r'\s{2,}Giới\s*tính\s*:\s*', ht, maxsplit=1, flags=re.IGNORECASE)
+                rep["hoVaTen"] = parts[0].strip() if parts[0].strip() else None
+                if len(parts) > 1 and not rep.get("gioiTinh"):
+                    rep["gioiTinh"] = parts[1].strip() or None
+
+            # 6b. ngaySinh + danToc + quocTich on same line
+            ns = rep.get("ngaySinh") or ""
+            if ns and re.search(r'(?:Dân tộc|Quốc tịch)', ns, re.IGNORECASE):
+                date_m = re.match(r'(\d{1,2}/\d{1,2}/\d{4})', ns)
+                if date_m:
+                    rep["ngaySinh"] = date_m.group(1)
+                dt_m = re.search(r'Dân\s*tộc\s*:\s*(\S+)', ns, re.IGNORECASE)
+                if dt_m and not rep.get("danToc"):
+                    rep["danToc"] = dt_m.group(1).strip()
+                qt_m = re.search(r'Quốc\s*tịch\s*:\s*(.+?)(?:\s{2,}|$)', ns, re.IGNORECASE)
+                if qt_m and not rep.get("quocTich"):
+                    rep["quocTich"] = qt_m.group(1).strip()
+
+            # 6c. ngayCap + noiCap on same line
+            nc = rep.get("ngayCap") or ""
+            if nc and re.search(r'Nơi\s*cấp', nc, re.IGNORECASE):
+                date_m = re.match(r'(\d{1,2}/\d{1,2}/\d{4})', nc)
+                if date_m:
+                    rep["ngayCap"] = date_m.group(1)
+                nc_m = re.search(r'Nơi\s*cấp\s*:\s*(.+?)$', nc, re.IGNORECASE)
+                if nc_m and not rep.get("noiCap"):
+                    rep["noiCap"] = nc_m.group(1).strip()
+
+            # 6d. loaiGiayTo + soGiayTo embedded
+            lg = rep.get("loaiGiayTo") or ""
+            if lg and re.search(r'Số\s*(?:giấy|CMND|CCCD)', lg, re.IGNORECASE):
+                parts = re.split(r'\s+Số\s*(?:giấy\s*(?:tờ|chứng)|CMND|CCCD)\s*[^:]*:\s*', lg, maxsplit=1, flags=re.IGNORECASE)
+                rep["loaiGiayTo"] = parts[0].strip() if parts[0].strip() else None
+                if len(parts) > 1 and not rep.get("soGiayTo"):
+                    rep["soGiayTo"] = parts[1].strip() or None
+
+            # 6e. chiTietNoiDkHktt from noiDkHktt
+            if not rep.get("chiTietNoiDkHktt") and rep.get("noiDkHktt"):
+                parsed = _parse_vn_address(rep["noiDkHktt"])
+                if parsed:
+                    rep["chiTietNoiDkHktt"] = parsed
+
+            # 6f. chiTietDiaChiTt from diaChiTt
+            if not rep.get("chiTietDiaChiTt") and rep.get("diaChiTt"):
+                parsed = _parse_vn_address(rep["diaChiTt"])
+                if parsed:
+                    rep["chiTietDiaChiTt"] = parsed
+
+    # ── 7. Fallback: extract loaiGiayTo / soGiayTo from raw_text ──
+    if raw_text and isinstance(reps, list):
+        for rep in reps:
+            if not isinstance(rep, dict):
+                continue
+            # If LLM missed loaiGiayTo entirely, try regex on raw_text
+            if not rep.get("loaiGiayTo"):
+                lg_m = re.search(
+                    r'Loại\s+giấy\s+tờ\s+(?:pháp\s+lý|chứng\s+thực)\s+(?:của\s+)?cá\s+nhân\s*:\s*(.+?)(?:\n|$)',
+                    raw_text, re.IGNORECASE
+                )
+                if lg_m:
+                    rep["loaiGiayTo"] = lg_m.group(1).strip()
+            if not rep.get("soGiayTo"):
+                sg_m = re.search(
+                    r'Số\s+giấy\s+(?:tờ\s+pháp\s+lý|chứng\s+thực)\s+(?:của\s+)?cá\s+nhân\s*:\s*(\S+)',
+                    raw_text, re.IGNORECASE
+                )
+                if sg_m:
+                    rep["soGiayTo"] = sg_m.group(1).strip()
+
+    logger.info(f"[DKKD-POSTPROCESS] ◀ FINISHED — dienThoai AFTER = {biz_data.get('dienThoai')!r}")
+    logger.info(f"[DKKD-POSTPROCESS] ◀ FINISHED — fax AFTER = {biz_data.get('fax')!r}")
+    rep0 = (biz_data.get('nguoiDaiDienPhapLuat', [{}]) or [{}])[0] if biz_data.get('nguoiDaiDienPhapLuat') else {}
+    logger.info(f"[DKKD-POSTPROCESS] ◀ FINISHED — hoVaTen={rep0.get('hoVaTen')!r} gioiTinh={rep0.get('gioiTinh')!r} ngaySinh={rep0.get('ngaySinh')!r} danToc={rep0.get('danToc')!r}")
 
 
 # ============================================
@@ -1161,6 +1426,7 @@ class DKKDResponse(BaseModel):
     status: int = Field(..., description="HTTP-style status code: 200 = success, 500 = error")
     message: str = Field(..., description="Status message")
     data: Optional[Any] = Field(None, description="Structured extraction result — see BusinessRegistration schema")
+    rawText: Optional[str] = Field(None, description="Raw OCR text for debugging")
 
     model_config = {
         "json_schema_extra": {
@@ -1301,20 +1567,22 @@ async def detect_dkkd_ocr(
         # ---- Build response (FE contract: { status, message, data }) ----
         biz_data = biz.model_dump()
 
-        # Auto-fill maSoThueHkd = maSoDoanhNghiep if not set
-        if not biz_data.get("maSoThueHkd") and biz_data.get("maSoDoanhNghiep"):
-            biz_data["maSoThueHkd"] = biz_data["maSoDoanhNghiep"]
+        # ════════════════════════════════════════════════════════
+        # POST-PROCESS biz_data: fix concatenated fields, fill gaps
+        # Runs on final dict AFTER Pydantic serialization
+        # ════════════════════════════════════════════════════════
+        _postprocess_biz_data(biz_data, raw_text)
 
         message = "Thành công"
         if timed_out:
             message = f"Thành công (cảnh báo: OCR timeout, limit: {per_file_timeout}s)"
 
-        return {"status": 200, "message": message, "data": biz_data}
+        return {"status": 200, "message": message, "data": biz_data, "rawText": raw_text}
 
     except Exception as e:
         elapsed = time.time() - file_start_time
         logger.error(f"[DKKD] Unexpected error for {file.filename}: {e}", exc_info=True)
-        return {"status": 500, "message": f"Lỗi xử lý: {str(e)}", "data": None}
+        return {"status": 500, "message": f"Lỗi xử lý: {str(e)}", "data": None, "rawText": raw_text if 'raw_text' in locals() else None}
 
 
 # FILE ACCESS (DEBUG)

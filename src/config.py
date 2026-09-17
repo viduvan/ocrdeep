@@ -46,5 +46,5 @@ MULTIPAGE_OCR_TIMEOUT_SECONDS = 60
 # Can be overridden by environment variables (e.g., via .env file in Docker)
 FPT_API_BASE = os.getenv("FPT_API_BASE", "https://mkp-api.fptcloud.com/v1")
 FPT_API_KEY = os.getenv("FPT_API_KEY", "")
-FPT_MODEL = os.getenv("FPT_MODEL", "Qwen3-32B")
+FPT_MODEL = os.getenv("FPT_MODEL", "gemma-4-31B-it")
 FPT_TIMEOUT = int(os.getenv("FPT_TIMEOUT", "60"))

@@ -50,7 +50,7 @@ services:
       # FPT Cloud LLM — reads from .env file
       - FPT_API_KEY=${FPT_API_KEY:-}
       - FPT_API_BASE=${FPT_API_BASE:-https://mkp-api.fptcloud.com/v1}
-      - FPT_MODEL=${FPT_MODEL:-Qwen3-32B}
+      - FPT_MODEL=${FPT_MODEL:-gemma-4-31B-it}
       - FPT_TIMEOUT=${FPT_TIMEOUT:-60}
 
     depends_on:
