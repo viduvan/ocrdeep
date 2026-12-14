@@ -1,13 +1,9 @@
-# src/utils/text_extractors.py
 import re
 from typing import Optional
 
 
 def extract_phone(line: str) -> Optional[str]:
-    """
-    Extract ONLY phone number after 'Điện thoại' or 'Tel'
-    Ignore Fax
-    """
+    """Extract the phone number after 'Điện thoại' or 'Tel', ignoring any Fax number."""
     if not line:
         return None
 
@@ -22,7 +18,7 @@ def extract_phone(line: str) -> Optional[str]:
 
     phone_raw = m.group(2)
 
-    # cắt nếu phía sau có Fax
+    # Cut off a trailing Fax number
     phone_raw = re.split(r"Fax|FAX", phone_raw)[0]
 
     phone = re.sub(r"[^\d]", "", phone_raw)

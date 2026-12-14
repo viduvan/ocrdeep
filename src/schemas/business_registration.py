@@ -1,4 +1,3 @@
-# src/schemas/business_registration.py
 """
 Schema cho Giấy chứng nhận đăng ký doanh nghiệp (ĐKKD).
 Field names dùng tiếng Việt — đã thống nhất với FE.
@@ -54,12 +53,8 @@ class ThanhVienGopVon(BaseModel):
 
 
 class BusinessRegistration(BaseModel):
-    """
-    Schema cho Giấy chứng nhận đăng ký doanh nghiệp (ĐKKD).
-    Field names tiếng Việt — đã thống nhất với FE (BE Spring Boot).
-    """
+    """Business Registration Certificate (Giấy ĐKKD); Vietnamese field names agreed with FE."""
 
-    # ===== Thông tin doanh nghiệp =====
     maSoDoanhNghiep: Optional[str] = Field(None, description="Mã số doanh nghiệp / Mã số thuế")
     loaiHinhDoanhNghiep: Optional[str] = Field(None, description="Loại hình doanh nghiệp")
     ngayDangKy: Optional[str] = Field(None, description="Ngày đăng ký lần đầu (dd/MM/yyyy)")
@@ -74,30 +69,24 @@ class BusinessRegistration(BaseModel):
     fax: Optional[str] = Field(None, description="Fax")
     website: Optional[str] = Field(None, description="Website")
 
-    # ===== Vốn =====
     vonDieuLe: Optional[str] = Field(None, description="Vốn điều lệ")
     menhGiaCoPhan: Optional[str] = Field(None, description="Mệnh giá cổ phần")
     tongSoCoPhan: Optional[str] = Field(None, description="Tổng số cổ phần")
 
-    # ===== Thành viên góp vốn (FE format: Tables) =====
     thanhVienGopVon: Optional[ThanhVienGopVon] = Field(
         default_factory=lambda: ThanhVienGopVon(),
         description="Danh sách thành viên góp vốn (dạng Tables)"
     )
 
-    # ===== Thông tin bổ sung =====
     maSoThueHkd: Optional[str] = Field(None, description="Mã số thuế HKD (thường = maSoDoanhNghiep)")
 
-    # ===== Người đại diện pháp luật =====
     nguoiDaiDienPhapLuat: List[LegalRepresentative] = Field(
         default_factory=list,
         description="Danh sách người đại diện theo pháp luật"
     )
 
-    # ===== Chi tiết địa chỉ trụ sở chính =====
     chiTietDiaChi: Optional[AddressDetail] = Field(None, description="Chi tiết địa chỉ trụ sở chính (structured)")
 
-    # ===== Nơi cấp ĐKKD =====
     noiCapDkkd: Optional[str] = Field(None, description="Nơi cấp ĐKKD")
     noiCapDkkd2: Optional[str] = Field(None, description="Nơi cấp ĐKKD (bổ sung)")
 

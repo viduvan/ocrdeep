@@ -43,33 +43,9 @@ def ocr_raw_text(sample_pdf_path):
     import sys
     sys.path.insert(0, str(Path(__file__).parent.parent))
 
-    from src import file_handler, config
-    from src.vllm_service import stream_ocr_response, OCRTimeoutError
+    from src.services.ocr import run_vision_ocr
 
-    pdf_path = str(sample_pdf_path)
-    page_count = file_handler.get_pdf_page_count(pdf_path)
-    prompt = config.PROMPTS.get("plain", "Free OCR.")
-    all_texts = []
-
-    for page_idx in range(page_count):
-        image_bytes = file_handler.extract_pdf_page_bytes(pdf_path, page_idx)
-        chunks = []
-        try:
-            for chunk in stream_ocr_response(
-                model_name=config.VLLM_MODEL,
-                prompt=prompt,
-                image_bytes=image_bytes,
-                options=config.INFERENCE_PARAMS,
-                timeout_seconds=config.OCR_TIMEOUT_SECONDS,
-            ):
-                if chunk:
-                    chunks.append(chunk)
-        except OCRTimeoutError:
-            chunks.append("\n<!-- OCR_TIMEOUT -->\n")
-        page_text = "".join(chunks).strip()
-        all_texts.append(f"--- PAGE {page_idx + 1} ---\n{page_text}")
-
-    return "\n\n".join(all_texts)
+    return run_vision_ocr(str(sample_pdf_path), ocr_mode="plain", pages="all")["raw_text"]
 
 
 # ── Schema Tests ───────────────────────────────────────────────────────────────
@@ -380,8 +356,7 @@ if __name__ == "__main__":
     import sys
     sys.path.insert(0, str(Path(__file__).parent.parent))
 
-    from src import file_handler, config
-    from src.vllm_service import stream_ocr_response
+    from src.services.ocr import run_vision_ocr
     from src.extractors.dkkd_extractor import extract_dkkd_llm
     from src.parsers.dkkd_parser import parse_dkkd
 
@@ -392,31 +367,9 @@ if __name__ == "__main__":
     print(f"Processing: {SAMPLE_PDF.name}")
     print(f"File size: {SAMPLE_PDF.stat().st_size / 1024:.1f} KB")
 
-    pdf_path = str(SAMPLE_PDF)
-    page_count = file_handler.get_pdf_page_count(pdf_path)
-    print(f"Pages: {page_count}")
-
-    # OCR all pages
-    prompt = config.PROMPTS.get("plain", "Free OCR.")
-    all_texts = []
-    for page_idx in range(page_count):
-        print(f"\n--- OCR page {page_idx + 1}/{page_count} ---")
-        image_bytes = file_handler.extract_pdf_page_bytes(pdf_path, page_idx)
-        chunks = []
-        for chunk in stream_ocr_response(
-            model_name=config.VLLM_MODEL,
-            prompt=prompt,
-            image_bytes=image_bytes,
-            options=config.INFERENCE_PARAMS,
-            timeout_seconds=config.OCR_TIMEOUT_SECONDS,
-        ):
-            if chunk:
-                chunks.append(chunk)
-                print(chunk, end="", flush=True)
-        page_text = "".join(chunks).strip()
-        all_texts.append(f"--- PAGE {page_idx + 1} ---\n{page_text}")
-
-    raw_text = "\n\n".join(all_texts)
+    ocr = run_vision_ocr(str(SAMPLE_PDF), ocr_mode="plain", pages="all")
+    print(f"Pages: {ocr.get('page_count')}")
+    raw_text = ocr["raw_text"]
     print(f"\n\nTotal OCR chars: {len(raw_text)}")
 
     # Try LLM extraction

@@ -1,4 +1,3 @@
-# src/olmocr/prompts.py
 """
 olmOCR prompt definitions and response dataclass.
 Extracted from: olmocr/prompts/prompts.py (allenai/olmocr)
@@ -31,10 +30,7 @@ class PageResponse:
 
 
 def build_no_anchoring_v4_yaml_prompt() -> str:
-    """
-    Build the olmOCR v4 prompt (no anchoring, YAML front matter output).
-    This is the prompt used by olmOCR-2-7B-1025-FP8 for inference.
-    """
+    """Build the olmOCR v4 prompt (no anchoring, YAML front matter output) used by olmOCR-2-7B-1025-FP8."""
     return (
         "Attached is one page of a document that you must process. "
         "Just return the plain text representation of this document as if you were reading it naturally. Convert equations to LateX and tables to HTML.\n"

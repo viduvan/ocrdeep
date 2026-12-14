@@ -1,12 +1,6 @@
-# src/parsers/block_bol_zoomtext_parser.py
-"""
-Zoom text parser for Bill of Lading (B/L) documents.
-Parses the header crop (45%) OCR text to extract/refine:
-- B/L Number, Carrier name
-- Shipper info (name, address, tel)
-- Consignee info (name, address, tax ID)
-- Notify party
-- Delivery agent
+"""Zoom text parser for Bill of Lading (B/L) documents.
+Refines B/L number, carrier, shipper, consignee, notify party and delivery agent
+from OCR of the header crop (top 45%).
 """
 
 import re
@@ -15,9 +9,7 @@ from src.schemas.bill_of_lading import BillOfLading
 
 
 def _detect_zoom_blocks(lines: List[str]):
-    """
-    Split zoom text lines into shipper / consignee / notify / header blocks.
-    """
+    """Split zoom text lines into shipper / consignee / notify / header / delivery blocks."""
     shipper_lines = []
     consignee_lines = []
     notify_lines = []
@@ -105,7 +97,7 @@ def _parse_shipper(lines: List[str], bol: BillOfLading):
         if low == "shipper" or low == "shipper:":
             continue
 
-        # Tel / Fax (both go to shipperTel)
+        # Tel/fax lines are not name/address lines; tel goes to shipperTel
         tel_m = re.search(r'TEL[.:\s]*([+\d\-\s]+)', clean, re.I)
         fax_m = re.search(r'FAX[.:\s]*([+\d\-\s]+)', clean, re.I)
         if tel_m:
@@ -139,7 +131,6 @@ def _parse_consignee(lines: List[str], bol: BillOfLading):
         if low == "consignee" or low == "consignee:":
             continue
 
-        # Tax ID
         tax_m = re.search(r'TAX\s*(?:ID|CODE)[:\s]*([0-9\-]+)', clean, re.I)
         if tax_m:
             if not bol.consigneeTaxId:
@@ -164,7 +155,6 @@ def _parse_header(lines: List[str], bol: BillOfLading):
         clean = line.strip()
         low = clean.lower()
 
-        # B/L No - multiple patterns
         bl_patterns = [
             r'B/L\s*No\.?\s*[:\s]*([A-Z0-9]{5,})',
             r'B/L\s*Number\s*[:\s]*([A-Z0-9]{5,})',
@@ -187,7 +177,6 @@ def _parse_header(lines: List[str], bol: BillOfLading):
                 if bl_m2:
                     bol.blNumber = bl_m2.group(1).strip()
 
-        # Carrier from "Carrier:" label
         if not bol.carrier:
             cm = re.search(r'Carrier[:\s]+(.+)', clean, re.I)
             if cm:
@@ -195,7 +184,7 @@ def _parse_header(lines: List[str], bol: BillOfLading):
                 if len(val) > 3 and "not" not in val.lower()[:10]:
                     bol.carrier = val
 
-        # Vessel / Voyage
+        # Vessel name pattern, e.g. CA NAGOYA 2451W
         m = re.search(r'(?:CA|MV|MT|MS|SS)\s+[A-Z]+\s+\d{3,}[A-Z]*', clean)
         if m and not bol.vesselVoyage:
             bol.vesselVoyage = m.group(0).strip()
@@ -215,13 +204,12 @@ def _parse_header(lines: List[str], bol: BillOfLading):
                 if len(nxt) > 3 and not any(k in nxt.lower() for k in ["port", "loading", "discharge", "shipper", "consignee"]):
                     bol.vesselVoyage = nxt
 
-        # Voyage No. on separate lines
         if not bol.vesselVoyage:
             vm2 = re.search(r'Voyage[\s-]*N[or]\.?\s*[:\s]+(.+)', clean, re.I)
             if vm2 and vm2.group(1).strip():
                 bol.vesselVoyage = vm2.group(1).strip()
 
-        # ===== PORTS AND PLACES (same-line and next-line) =====
+        # Ports and places: same-line value, pipe cell, or next-line value
         def _get_next_line_val(idx, all_lines, exclude_kws=None):
             """Get value from next line if current line is a label-only line."""
             if idx + 1 < len(all_lines):
@@ -234,7 +222,6 @@ def _parse_header(lines: List[str], bol: BillOfLading):
 
         port_exclude = ["port of", "place of", "ocean vessel", "shipper", "consignee", "pre-carriage"]
 
-        # Port of Loading
         if "port of loading" in low:
             if "|" in clean:
                 cells = [c.strip() for c in clean.split("|") if c.strip()]
@@ -252,7 +239,6 @@ def _parse_header(lines: List[str], bol: BillOfLading):
                     if nxt_val:
                         bol.portOfLoading = nxt_val
 
-        # Port of Discharge
         if "port of discharge" in low:
             if "|" in clean:
                 cells = [c.strip() for c in clean.split("|") if c.strip()]
@@ -269,7 +255,6 @@ def _parse_header(lines: List[str], bol: BillOfLading):
                     if nxt_val:
                         bol.portOfDischarge = nxt_val
 
-        # Place of Delivery
         if "place of delivery" in low:
             m2 = re.search(r'Place\s+of\s+Delivery[.:\s]+(.+)', clean, re.I)
             if m2 and not bol.placeOfDelivery:
@@ -279,7 +264,6 @@ def _parse_header(lines: List[str], bol: BillOfLading):
                 if nxt_val:
                     bol.placeOfDelivery = nxt_val
 
-        # Place of Receipt
         if "place of receipt" in low:
             m2 = re.search(r'Place\s+of\s+Receipt[.:\s]+(.+)', clean, re.I)
             if m2 and not bol.placeOfReceipt:
@@ -313,10 +297,7 @@ def _parse_delivery(lines: List[str], bol: BillOfLading):
 
 
 def parse_zoom_bol(zoom_lines: List[str], bol: BillOfLading):
-    """
-    Main zoom text parser for B/L.
-    Parse zoom text lines and fill/overwrite missing fields in the BillOfLading object.
-    """
+    """Fill missing B/L fields from zoom-crop OCR lines."""
     if not zoom_lines:
         return
 
@@ -327,7 +308,6 @@ def parse_zoom_bol(zoom_lines: List[str], bol: BillOfLading):
     _parse_consignee(consignee_lines, bol)
     _parse_delivery(delivery_lines, bol)
 
-    # Notify party
     for line in notify_lines:
         clean = line.strip()
         low = clean.lower()
