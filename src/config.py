@@ -41,6 +41,20 @@ ZOOM_OCR_TIMEOUT_SECONDS = 45
 # Per-page timeout for multi-page PDF OCR (each page gets this much time)
 MULTIPAGE_OCR_TIMEOUT_SECONDS = 60
 
+# ── Latency / concurrency ───────────────────────────────────────────
+# Use the embedded text layer of digital PDFs instead of VLM OCR
+# (falls back to VLM automatically when the text layer is missing/broken).
+USE_PDF_TEXT_LAYER_INVOICE = os.getenv("USE_PDF_TEXT_LAYER_INVOICE", "1") == "1"
+USE_PDF_TEXT_LAYER_DKKD = os.getenv("USE_PDF_TEXT_LAYER_DKKD", "1") == "1"
+PDF_TEXT_MIN_CHARS = int(os.getenv("PDF_TEXT_MIN_CHARS", "150"))
+
+# Max concurrent requests sent to vLLM by this API process (vLLM batches them)
+OCR_MAX_PARALLEL = int(os.getenv("OCR_MAX_PARALLEL", "16"))
+# Max concurrent calls to the FPT extraction LLM
+LLM_MAX_PARALLEL = int(os.getenv("LLM_MAX_PARALLEL", "8"))
+# Output cap for the header-zoom OCR pass (header text is short)
+ZOOM_MAX_TOKENS = int(os.getenv("ZOOM_MAX_TOKENS", "1024"))
+
 # ── FPT Cloud LLM Configuration ─────────────────────────────────────
 # Used by src/extractors/llm_extractor.py for invoice data extraction
 # Can be overridden by environment variables (e.g., via .env file in Docker)

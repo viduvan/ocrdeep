@@ -6,6 +6,7 @@ Usage:
     from src.extractors.dkkd_extractor import extract_dkkd_llm
     result = extract_dkkd_llm(raw_text)
 """
+import functools
 import json
 import re
 import time
@@ -196,6 +197,7 @@ Return a JSON object with these exact fields (use null for missing values):
 IMPORTANT: Return ONLY the JSON object. No markdown, no code fences, no explanation."""
 
 
+@functools.lru_cache(maxsize=1)
 def _get_fpt_client() -> OpenAI:
     """Create OpenAI-compatible client for FPT Cloud."""
     api_key = config.FPT_API_KEY

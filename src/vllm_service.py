@@ -128,6 +128,7 @@ def ocr_image(
     model_name: str | None = None,
     timeout_seconds: int | None = None,
     target_longest_dim: int | None = None,
+    max_tokens: int | None = None,
 ) -> str:
     """
     OCR a single image (JPEG/PNG bytes) using olmOCR model via vLLM.
@@ -156,6 +157,7 @@ def ocr_image(
         image_base64=image_base64,
         model_name=model_name,
         timeout_seconds=timeout_seconds,
+        max_tokens=max_tokens,
     )
 
 
@@ -164,6 +166,7 @@ def _call_vllm_ocr(
     image_base64: str,
     model_name: str,
     timeout_seconds: int,
+    max_tokens: int | None = None,
 ) -> str:
     """
     Internal: Call vLLM with olmOCR prompt and parse output.
@@ -174,7 +177,7 @@ def _call_vllm_ocr(
 
     inference_params = {
         "temperature": config.INFERENCE_PARAMS.get("temperature", 0.1),
-        "max_tokens": config.INFERENCE_PARAMS.get("max_tokens", 2048),
+        "max_tokens": max_tokens or config.INFERENCE_PARAMS.get("max_tokens", 2048),
     }
 
     start_time = time.time()
@@ -250,5 +253,6 @@ def stream_ocr_response(
         image_bytes=image_bytes,
         model_name=model_name,
         timeout_seconds=timeout_seconds,
+        max_tokens=(options or {}).get("max_tokens"),
     )
     yield text

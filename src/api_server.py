@@ -11,10 +11,14 @@ import re
 import os
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from starlette.concurrency import run_in_threadpool
 
 from src import file_handler, config
 from src.vllm_service import stream_ocr_response, OCRTimeoutError
 from src.utils.table_guard import TableGuard
+from src.utils.pdf_text import extract_page_text
 from src.utils.date_utils import parse_vn_date
 from src.schemas.invoice import Invoice
 from src.schemas.invoice_item import InvoiceItem
@@ -185,6 +189,88 @@ async def health_check():
 
 # OCR CORE (VISION OCR)
 
+# Shared worker pools.
+# - _OCR_POOL caps concurrent requests to vLLM (vLLM batches them on the GPU).
+# - _LLM_POOL caps concurrent calls to the FPT extraction LLM.
+# Endpoint handlers run in Starlette's threadpool and only submit to these
+# pools (tasks in these pools never submit to another pool -> no deadlock).
+_OCR_POOL = ThreadPoolExecutor(max_workers=config.OCR_MAX_PARALLEL, thread_name_prefix="vllm")
+_LLM_POOL = ThreadPoolExecutor(max_workers=config.LLM_MAX_PARALLEL, thread_name_prefix="llm")
+
+
+def _vlm_ocr_page(file_path: str, page_idx: int, is_pdf: bool, prompt: str,
+                  ocr_mode: str, page_timeout: int) -> Dict[str, Any]:
+    """OCR one page with the VLM. Returns text + table-guard / timeout info."""
+    if is_pdf:
+        image_bytes = file_handler.extract_pdf_page_bytes(file_path, page_idx)
+    else:
+        image_bytes = file_handler.get_image_bytes(file_path)
+
+    table_guard = None
+    if ocr_mode == "markdown":
+        table_guard = TableGuard(max_rows=150, max_consecutive_empty_rows=4)
+
+    chunks: List[str] = []
+    timed_out = False
+    triggered = False
+    start = time.perf_counter()
+    try:
+        for chunk in stream_ocr_response(
+            model_name=config.VLLM_MODEL,
+            prompt=prompt,
+            image_bytes=image_bytes,
+            options=config.INFERENCE_PARAMS,
+            timeout_seconds=page_timeout,
+        ):
+            if not chunk:
+                continue
+            if table_guard:
+                chunk, force_close = table_guard.process(chunk)
+                if force_close:
+                    triggered = True
+                    chunks.append(chunk)
+                    break
+            chunks.append(chunk)
+    except OCRTimeoutError as e:
+        # Hard timeout hit - return partial result
+        timed_out = True
+        chunks.append(f"\n<!-- OCR_TIMEOUT: {e} -->\n")
+
+    return {
+        "text": "".join(chunks).strip(),
+        "duration": time.perf_counter() - start,
+        "timed_out": timed_out,
+        "triggered": triggered,
+        "row_count": table_guard.row_count if table_guard else 0,
+        "empty_row_streak": table_guard.empty_row_streak if table_guard else 0,
+    }
+
+
+def _zoom_header_ocr(file_path: str, page_idx: int) -> str:
+    """Header-crop zoom OCR pass. Returns '' on any failure."""
+    header_bytes = file_handler.get_header_crop_bytes_page(file_path, page_idx)
+    if not header_bytes:
+        return ""
+    try:
+        chunks = []
+        for chunk in stream_ocr_response(
+            model_name=config.VLLM_MODEL,
+            prompt=config.PROMPTS.get("header_only", "Extract header info."),
+            image_bytes=header_bytes,
+            options={**config.INFERENCE_PARAMS, "max_tokens": config.ZOOM_MAX_TOKENS},
+            timeout_seconds=config.ZOOM_OCR_TIMEOUT_SECONDS,
+        ):
+            if chunk:
+                chunks.append(chunk)
+        text = "".join(chunks).strip()
+        if text:
+            logger.info(f"Zoom-in Text p{page_idx + 1} (first 100): {text[:100]}...")
+        return text
+    except Exception as e:
+        logger.warning(f"Zoom-in OCR failed for page {page_idx + 1}: {e}")
+        return ""
+
+
 def run_vision_ocr(
     file_path: str,
     *,
@@ -192,16 +278,24 @@ def run_vision_ocr(
     ocr_mode: str,
     pages: str = None,  # Optional: "1,3" or "1-3" or "all" or None (=all)
     timeout_seconds: int = None,  # Per-file timeout override (None = use config defaults)
+    allow_text_layer: bool = False,  # Use embedded PDF text when it is good enough
+    with_header_zoom: bool = False,  # Also run header-crop zoom OCR (VLM pages only)
 ) -> Dict[str, Any]:
+    """
+    OCR the selected pages of a file.
 
+    Per page: embedded PDF text layer (if allowed and valid) else VLM OCR.
+    All VLM calls (pages + header zooms) are sent to vLLM in parallel.
+    """
     prompt = config.PROMPTS.get(ocr_mode, config.PROMPTS["plain"])
     
     # Auto-convert Word files to PDF
     if file_handler.is_word(file_path):
         file_path = file_handler.convert_docx_to_pdf(file_path)
     
+    is_pdf = file_handler.is_pdf(file_path)
     # Determine total pages in PDF
-    if file_handler.is_pdf(file_path):
+    if is_pdf:
         total_page_count = file_handler.get_pdf_page_count(file_path)
         if total_page_count == 0:
             return {"raw_text": "", "duration_sec": 0, "ocr_mode": ocr_mode, "error": "Failed to read PDF"}
@@ -242,65 +336,60 @@ def run_vision_ocr(
     
     page_count = len(page_indices)
 
-    all_raw_texts = []
-    total_duration = 0
-    timed_out = False
-    triggered = False
+    # Use per-page timeout: prefer passed parameter, fallback to config
+    if timeout_seconds is not None:
+        page_timeout = timeout_seconds
+    elif page_count > 1:
+        page_timeout = config.MULTIPAGE_OCR_TIMEOUT_SECONDS
+    else:
+        page_timeout = config.OCR_TIMEOUT_SECONDS
+
+    start_time = time.perf_counter()
+    page_texts: Dict[int, str] = {}
+    page_sources: Dict[int, str] = {}
+    page_futures = {}
+    zoom_futures = {}
 
     for page_idx in page_indices:
-        # Get image bytes for this page
-        if file_handler.is_pdf(file_path):
-            image_bytes = file_handler.extract_pdf_page_bytes(file_path, page_idx)
-        else:
-            image_bytes = file_handler.get_image_bytes(file_path)
+        if is_pdf and allow_text_layer:
+            text, reason = extract_page_text(file_path, page_idx, min_chars=config.PDF_TEXT_MIN_CHARS)
+            if text is not None:
+                page_texts[page_idx] = text
+                page_sources[page_idx] = "text_layer"
+                continue
+            logger.info(f"[PDF_TEXT] page {page_idx + 1} -> VLM ({reason})")
 
-        table_guard = None
-        if ocr_mode == "markdown":
-            table_guard = TableGuard(max_rows=150, max_consecutive_empty_rows=4)
+        page_sources[page_idx] = "vlm"
+        page_futures[page_idx] = _OCR_POOL.submit(
+            _vlm_ocr_page, file_path, page_idx, is_pdf, prompt, ocr_mode, page_timeout)
+        if with_header_zoom:
+            zoom_futures[page_idx] = _OCR_POOL.submit(_zoom_header_ocr, file_path, page_idx)
 
-        chunks: List[str] = []
-        start_time = time.time()
-        
-        # Use per-page timeout: prefer passed parameter, fallback to config
-        if timeout_seconds is not None:
-            page_timeout = timeout_seconds
-        elif page_count > 1:
-            page_timeout = config.MULTIPAGE_OCR_TIMEOUT_SECONDS
-        else:
-            page_timeout = config.OCR_TIMEOUT_SECONDS
+    timed_out = False
+    triggered = False
+    row_count = 0
+    empty_row_streak = 0
+    for page_idx, fut in page_futures.items():
+        res = fut.result()  # re-raises vLLM errors like the sequential version
+        page_texts[page_idx] = res["text"]
+        timed_out = timed_out or res["timed_out"]
+        triggered = triggered or res["triggered"]
+        row_count = max(row_count, res["row_count"])
+        empty_row_streak = max(empty_row_streak, res["empty_row_streak"])
 
-        try:
-            for chunk in stream_ocr_response(
-                model_name=config.VLLM_MODEL,
-                prompt=prompt,
-                image_bytes=image_bytes,
-                options=config.INFERENCE_PARAMS,
-                timeout_seconds=page_timeout,
-            ):
-                if not chunk:
-                    continue
+    zoom_texts = {idx: fut.result() for idx, fut in zoom_futures.items()}
+    total_duration = time.perf_counter() - start_time
 
-                if table_guard:
-                    chunk, force_close = table_guard.process(chunk)
-                    if force_close:
-                        triggered = True
-                        chunks.append(chunk)
-                        break
+    ordered_texts = [page_texts.get(idx, "") for idx in page_indices]
+    if page_count > 1:
+        all_raw_texts = [f"--- PAGE {idx + 1} ---\n{t}" for idx, t in zip(page_indices, ordered_texts)]
+    else:
+        all_raw_texts = ordered_texts
 
-                chunks.append(chunk)
-        except OCRTimeoutError as e:
-            # Hard timeout hit - return partial result
-            timed_out = True
-            chunks.append(f"\n<!-- OCR_TIMEOUT: {e} -->\n")
-
-        page_text = "".join(chunks).strip()
-        total_duration += time.time() - start_time
-        
-        # Add page marker if multi-page
-        if page_count > 1:
-            all_raw_texts.append(f"--- PAGE {page_idx + 1} ---\n{page_text}")
-        else:
-            all_raw_texts.append(page_text)
+    logger.info(
+        f"[TIMING] ocr pages={page_count} sources={[page_sources[i] for i in page_indices]} "
+        f"zoom={len(zoom_futures)} wall={total_duration:.2f}s"
+    )
 
     return {
         "raw_text": "\n\n".join(all_raw_texts).strip(),
@@ -308,13 +397,114 @@ def run_vision_ocr(
         "ocr_mode": ocr_mode,
         "page_count": page_count,
         "page_indices": page_indices,  # 0-indexed list of pages that were processed
+        "page_texts": ordered_texts,  # aligned with page_indices
+        "page_sources": [page_sources[i] for i in page_indices],  # "text_layer" | "vlm"
+        "zoom_texts": zoom_texts,  # {page_idx: header zoom text}, VLM pages only
         "timed_out": timed_out,
         "table_guard": {
             "triggered": triggered,
-            "row_count": table_guard.row_count if table_guard else 0,
-            "empty_row_streak": table_guard.empty_row_streak if table_guard else 0,
+            "row_count": row_count,
+            "empty_row_streak": empty_row_streak,
         },
     }
+
+
+# INVOICE PIPELINE (sync, runs in a worker thread)
+
+def _handle_invoice_file(
+    file_path: str,
+    filename: str,
+    ocr_mode: str,
+    pages: Optional[str],
+    per_file_timeout: int,
+    label_prefix: str = "single",
+) -> Dict[str, Any]:
+    """
+    OCR (text layer or VLM + header zoom, in parallel) -> LLM extraction.
+    Returns the same response shape as before, plus "text_sources" and "timings".
+    """
+    t0 = time.perf_counter()
+    ocr_result = run_vision_ocr(
+        file_path,
+        model_name=config.VLLM_MODEL,
+        ocr_mode=ocr_mode,
+        pages=pages,
+        timeout_seconds=per_file_timeout,
+        allow_text_layer=config.USE_PDF_TEXT_LAYER_INVOICE,
+        with_header_zoom=True,
+    )
+    t_ocr = time.perf_counter() - t0
+
+    raw_text = ocr_result["raw_text"]
+    page_count = ocr_result.get("page_count", 1)
+    page_indices = ocr_result.get("page_indices", [0])
+    page_texts = ocr_result.get("page_texts", [raw_text])
+    zoom_texts = ocr_result.get("zoom_texts", {})
+
+    # ---- MULTI-PAGE: one LLM extraction per page, in parallel ----
+    if page_count > 1:
+        pairs = [(idx, txt.strip()) for idx, txt in zip(page_indices, page_texts) if txt.strip()]
+        futures = [
+            _LLM_POOL.submit(
+                _process_invoice_page, txt, zoom_texts.get(idx, ""),
+                page_label=f"{label_prefix}/{filename}/page_{idx + 1}",
+            )
+            for idx, txt in pairs
+        ]
+        results = [f.result() for f in futures]
+        t_total = time.perf_counter() - t0
+        result_data = {
+            "filename": filename,
+            "duration_sec": ocr_result["duration_sec"],
+            "ocr_mode": ocr_mode,
+            "page_count": page_count,
+            "raw_text": raw_text,
+            "extraction_metadata": [meta for _, meta in results],
+            "data": [inv for inv, _ in results],
+            "text_sources": ocr_result.get("page_sources", []),
+            "timings": {
+                "ocr_sec": round(t_ocr, 3),
+                "llm_sec": round(t_total - t_ocr, 3),
+                "total_sec": round(t_total, 3),
+            },
+        }
+    # ---- SINGLE PAGE ----
+    else:
+        zoom_page_idx = page_indices[0] if page_indices else 0
+        zoom_text = zoom_texts.get(zoom_page_idx, "")
+        invoice, extraction_meta = _process_invoice_page(
+            raw_text, zoom_text,
+            page_label=f"{label_prefix}/{filename}",
+        )
+        t_total = time.perf_counter() - t0
+        result_data = {
+            "filename": filename,
+            "duration_sec": ocr_result["duration_sec"],
+            "ocr_mode": ocr_mode,
+            "extraction_method": extraction_meta["extraction_method"],
+            "validation": extraction_meta.get("validation", {}),
+            "raw_text": raw_text,
+            "zoom_text": zoom_text,
+            "data": invoice,
+            "text_sources": ocr_result.get("page_sources", []),
+            "timings": {
+                "ocr_sec": round(t_ocr, 3),
+                "llm_sec": round(t_total - t_ocr, 3),
+                "total_sec": round(t_total, 3),
+            },
+        }
+
+    logger.info(f"[TIMING] invoice {filename}: {result_data['timings']} sources={result_data['text_sources']}")
+    if ocr_result.get("timed_out"):
+        result_data["warning"] = f"OCR timeout - partial results (limit: {per_file_timeout}s)"
+    return result_data
+
+
+async def _save_upload(file: UploadFile, temp_dir: Path) -> Path:
+    temp_file = temp_dir / file.filename
+    content = await file.read()
+    await run_in_threadpool(temp_file.write_bytes, content)
+    return temp_file
 
 
 # API ENDPOINT - Single File (Full Logic)
@@ -343,126 +533,16 @@ async def detect_single_invoice_ocr(
     session_id = str(uuid.uuid4())
     temp_dir = Path("temp_ocr") / session_id
     temp_dir.mkdir(parents=True, exist_ok=True)
-    
-    # Save temp file
-    temp_file = temp_dir / file.filename
-    with open(temp_file, "wb") as f:
-        f.write(await file.read())
-    
+    temp_file = await _save_upload(file, temp_dir)
+
     file_start_time = time.time()
-
     try:
-        # Call OCR with per-file timeout - returns partial results on timeout
-        ocr_result = run_vision_ocr(
-            str(temp_file),
-            model_name=config.VLLM_MODEL,
-            ocr_mode=ocr_mode,
-            pages=pages,
-            timeout_seconds=per_file_timeout,
+        # Blocking work runs in a worker thread -> event loop stays free,
+        # so concurrent requests reach vLLM together and get batched.
+        return await run_in_threadpool(
+            _handle_invoice_file, str(temp_file), file.filename,
+            ocr_mode, pages, per_file_timeout, "single",
         )
-
-        raw_text = ocr_result["raw_text"]
-        page_count = ocr_result.get("page_count", 1)
-
-        # ---- MULTI-PAGE PDF HANDLING ----
-        if page_count > 1:
-            import re
-            page_texts = re.split(r'--- PAGE \d+ ---\n?', raw_text)
-            page_texts = [p.strip() for p in page_texts if p.strip()]
-            
-            actual_page_indices = ocr_result.get("page_indices", list(range(len(page_texts))))
-            
-            invoices = []
-            all_metadata = []
-            for arr_idx, page_text in enumerate(page_texts):
-                actual_page_idx = actual_page_indices[arr_idx] if arr_idx < len(actual_page_indices) else arr_idx
-                
-                # Zoom-in OCR for this page (get text only, pass to LLM)
-                page_zoom_text = ""
-                header_bytes = file_handler.get_header_crop_bytes_page(str(temp_file), actual_page_idx)
-                if header_bytes:
-                    zoom_prompt = config.PROMPTS.get("header_only", "Extract header info.")
-                    zoom_chunks = []
-                    try:
-                        for chunk in stream_ocr_response(
-                            model_name=config.VLLM_MODEL,
-                            prompt=zoom_prompt,
-                            image_bytes=header_bytes,
-                            options=config.INFERENCE_PARAMS,
-                            timeout_seconds=config.ZOOM_OCR_TIMEOUT_SECONDS,
-                        ):
-                            if chunk:
-                                zoom_chunks.append(chunk)
-                        page_zoom_text = "".join(zoom_chunks).strip()
-                    except Exception as e:
-                        logger.warning(f"Page {actual_page_idx + 1} Zoom-in OCR failed: {e}")
-                
-                # Process page through LLM-first pipeline
-                invoice, page_meta = _process_invoice_page(
-                    page_text, page_zoom_text,
-                    page_label=f"page_{actual_page_idx + 1}",
-                )
-                invoices.append(invoice)
-                all_metadata.append(page_meta)
-            
-            result_data = {
-                "filename": file.filename,
-                "duration_sec": ocr_result["duration_sec"],
-                "ocr_mode": ocr_mode,
-                "page_count": page_count,
-                "raw_text": raw_text,
-                "extraction_metadata": all_metadata,
-                "data": invoices,
-            }
-            if ocr_result.get("timed_out"):
-                result_data["warning"] = f"OCR timeout - partial results (limit: {per_file_timeout}s)"
-            return result_data
-
-        # ---- SINGLE PAGE HANDLING ----
-        # Zoom-in OCR: get header crop text
-        zoom_text = ""
-        selected_page_indices = ocr_result.get("page_indices", [0])
-        zoom_page_idx = selected_page_indices[0] if selected_page_indices else 0
-        header_bytes = file_handler.get_header_crop_bytes_page(str(temp_file), zoom_page_idx)
-        if header_bytes:
-            zoom_prompt = config.PROMPTS.get("header_only", "Extract header info.")
-            zoom_chunks = []
-            try:
-                for chunk in stream_ocr_response(
-                    model_name=config.VLLM_MODEL,
-                    prompt=zoom_prompt,
-                    image_bytes=header_bytes,
-                    options=config.INFERENCE_PARAMS,
-                    timeout_seconds=config.ZOOM_OCR_TIMEOUT_SECONDS,
-                ):
-                    if chunk: zoom_chunks.append(chunk)
-                zoom_text = "".join(zoom_chunks).strip()
-                if zoom_text:
-                    logger.info(f"Zoom-in Text (first 100): {zoom_text[:100]}...")
-            except Exception as e:
-                logger.warning(f"Zoom-in OCR failed: {e}")
-
-        # Process through LLM-first pipeline
-        invoice, extraction_meta = _process_invoice_page(
-            raw_text, zoom_text,
-            page_label=f"single/{file.filename}",
-        )
-
-        # Build result
-        result_data = {
-            "filename": file.filename,
-            "duration_sec": ocr_result["duration_sec"],
-            "ocr_mode": ocr_mode,
-            "extraction_method": extraction_meta["extraction_method"],
-            "validation": extraction_meta.get("validation", {}),
-            "raw_text": raw_text,
-            "zoom_text": zoom_text,
-            "data": invoice,
-        }
-        if ocr_result.get("timed_out"):
-            result_data["warning"] = f"OCR timeout - partial results (limit: {per_file_timeout}s)"
-        return result_data
-        
     except Exception as e:
         elapsed = time.time() - file_start_time
         return {
@@ -497,152 +577,37 @@ async def detect_invoice_ocr(
     temp_dir = Path("temp_ocr") / session_id
     temp_dir.mkdir(parents=True, exist_ok=True)
     
-    # Results array for all files
-    all_results = []
     total_start_time = time.time()
-    
-    for file in files:
+
+    async def _one(file: UploadFile):
         if not file.filename:
-            continue
-            
+            return None
         if not file.filename.lower().endswith(file_handler.SUPPORTED_EXTENSIONS):
             # Skip unsupported files but continue with others
-            all_results.append({
+            return {
                 "filename": file.filename,
                 "error": "Unsupported file type",
                 "data": None
-            })
-            continue
-        
-        # ---- Save temp file ----
-        temp_file = temp_dir / file.filename
-        with open(temp_file, "wb") as f:
-            f.write(await file.read())
-        
-        file_start_time = time.time()
-
-        try:
-            # Call OCR with per-file timeout - returns partial results on timeout
-            ocr_result = run_vision_ocr(
-                str(temp_file),
-                model_name=config.VLLM_MODEL,
-                ocr_mode=ocr_mode,
-                pages=pages,
-                timeout_seconds=per_file_timeout,
-            )
-
-            raw_text = ocr_result["raw_text"]
-            page_count = ocr_result.get("page_count", 1)
-
-            # ---- MULTI-PAGE PDF HANDLING ----
-            if page_count > 1:
-                import re
-                page_texts = re.split(r'--- PAGE \d+ ---\n?', raw_text)
-                page_texts = [p.strip() for p in page_texts if p.strip()]
-                
-                actual_page_indices = ocr_result.get("page_indices", list(range(len(page_texts))))
-                
-                invoices = []
-                all_page_meta = []
-                for arr_idx, page_text in enumerate(page_texts):
-                    actual_page_idx = actual_page_indices[arr_idx] if arr_idx < len(actual_page_indices) else arr_idx
-                    
-                    # Zoom-in OCR for this page
-                    page_zoom_text = ""
-                    header_bytes = file_handler.get_header_crop_bytes_page(str(temp_file), actual_page_idx)
-                    if header_bytes:
-                        zoom_prompt = config.PROMPTS.get("header_only", "Extract header info.")
-                        zoom_chunks = []
-                        try:
-                            for chunk in stream_ocr_response(
-                                model_name=config.VLLM_MODEL,
-                                prompt=zoom_prompt,
-                                image_bytes=header_bytes,
-                                options=config.INFERENCE_PARAMS,
-                                timeout_seconds=config.ZOOM_OCR_TIMEOUT_SECONDS,
-                            ):
-                                if chunk:
-                                    zoom_chunks.append(chunk)
-                            page_zoom_text = "".join(zoom_chunks).strip()
-                        except Exception as e:
-                            logger.warning(f"Batch {file.filename} page {actual_page_idx + 1} Zoom failed: {e}")
-                    
-                    # Process page through LLM-first pipeline
-                    invoice, page_meta = _process_invoice_page(
-                        page_text, page_zoom_text,
-                        page_label=f"batch/{file.filename}/page_{actual_page_idx + 1}",
-                    )
-                    invoices.append(invoice)
-                    all_page_meta.append(page_meta)
-                
-                result_data = {
-                    "filename": file.filename,
-                    "duration_sec": ocr_result["duration_sec"],
-                    "ocr_mode": ocr_mode,
-                    "page_count": page_count,
-                    "raw_text": raw_text,
-                    "extraction_metadata": all_page_meta,
-                    "data": invoices,
-                }
-                if ocr_result.get("timed_out"):
-                    result_data["warning"] = f"OCR timeout - partial results (limit: {per_file_timeout}s)"
-                all_results.append(result_data)
-                continue
-
-            # ---- SINGLE PAGE HANDLING ----
-            # Zoom-in OCR: get header crop text
-            zoom_text = ""
-            selected_page_indices = ocr_result.get("page_indices", [0])
-            zoom_page_idx = selected_page_indices[0] if selected_page_indices else 0
-            header_bytes = file_handler.get_header_crop_bytes_page(str(temp_file), zoom_page_idx)
-            if header_bytes:
-                zoom_prompt = config.PROMPTS.get("header_only", "Extract header info.")
-                zoom_chunks = []
-                try:
-                    for chunk in stream_ocr_response(
-                        model_name=config.VLLM_MODEL,
-                        prompt=zoom_prompt,
-                        image_bytes=header_bytes,
-                        options=config.INFERENCE_PARAMS,
-                        timeout_seconds=config.ZOOM_OCR_TIMEOUT_SECONDS,
-                    ):
-                        if chunk: zoom_chunks.append(chunk)
-                    zoom_text = "".join(zoom_chunks).strip()
-                    if zoom_text:
-                        logger.info(f"Batch {file.filename} Zoom-in Text (first 100): {zoom_text[:100]}...")
-                except Exception as e:
-                    logger.warning(f"Batch {file.filename} Zoom-in OCR failed: {e}")
-
-            # Process through LLM-first pipeline
-            invoice, extraction_meta = _process_invoice_page(
-                raw_text, zoom_text,
-                page_label=f"batch/{file.filename}",
-            )
-
-            # Build result
-            result_data = {
-                "filename": file.filename,
-                "duration_sec": ocr_result["duration_sec"],
-                "ocr_mode": ocr_mode,
-                "extraction_method": extraction_meta["extraction_method"],
-                "validation": extraction_meta.get("validation", {}),
-                "raw_text": raw_text,
-                "zoom_text": zoom_text,
-                "data": invoice,
             }
-            if ocr_result.get("timed_out"):
-                result_data["warning"] = f"OCR timeout - partial results (limit: {per_file_timeout}s)"
-            all_results.append(result_data)
-            
+        temp_file = await _save_upload(file, temp_dir)
+        file_start_time = time.time()
+        try:
+            return await run_in_threadpool(
+                _handle_invoice_file, str(temp_file), file.filename,
+                ocr_mode, pages, per_file_timeout, "batch",
+            )
         except Exception as e:
             elapsed = time.time() - file_start_time
-            all_results.append({
+            return {
                 "filename": file.filename,
                 "error": str(e),
                 "duration_sec": round(elapsed, 2),
                 "data": None
-            })
-    
+            }
+
+    # Files are processed in parallel (order of results is kept)
+    all_results = [r for r in await asyncio.gather(*[_one(f) for f in files]) if r is not None]
+
     # Return all results after processing all files
     total_duration = time.time() - total_start_time
     return {
@@ -1478,6 +1443,75 @@ class DKKDResponse(BaseModel):
         }
     }
 
+def _dkkd_process(temp_file: str, filename: str, per_file_timeout: int) -> Dict[str, Any]:
+    """Sync ĐKKD pipeline (runs in a worker thread): OCR -> LLM -> regex fallback."""
+    from src.extractors.dkkd_extractor import extract_dkkd_llm
+    from src.parsers.dkkd_parser import parse_dkkd
+    from src.schemas.business_registration import BusinessRegistration
+
+    file_start_time = time.time()
+
+    try:
+        # ---- OCR ALL PAGES ----
+        ocr_result = run_vision_ocr(
+            temp_file,
+            model_name=config.VLLM_MODEL,
+            ocr_mode="plain",
+            pages=None,
+            timeout_seconds=per_file_timeout,
+            allow_text_layer=config.USE_PDF_TEXT_LAYER_DKKD,
+        )
+
+        raw_text = ocr_result["raw_text"]
+        page_count = ocr_result.get("page_count", 1)
+        duration = ocr_result["duration_sec"]
+        timed_out = ocr_result.get("timed_out", False)
+
+        logger.info(
+            f"[DKKD] OCR done — file={filename}, pages={page_count}, "
+            f"duration={duration}s, chars={len(raw_text)}, "
+            f"sources={ocr_result.get('page_sources')}"
+        )
+
+        # ---- LLM extraction (primary) ----
+        llm_result = extract_dkkd_llm(raw_text, model=None)
+
+        if llm_result is not None:
+            # Transform flat LLM output → FE schema format
+            llm_result = _transform_llm_to_fe_format(llm_result)
+            try:
+                biz = BusinessRegistration(**llm_result)
+            except Exception as e:
+                logger.warning(f"[DKKD] Pydantic validation failed for LLM result, falling back: {e}")
+                llm_result = None
+
+        # ---- Regex fallback ----
+        if llm_result is None:
+            logger.info(f"[DKKD] LLM failed — using regex fallback for {filename}")
+            biz = parse_dkkd(raw_text)
+
+        # ---- Build response (FE contract: { status, message, data }) ----
+        biz_data = biz.model_dump()
+
+        # ════════════════════════════════════════════════════════
+        # POST-PROCESS biz_data: fix concatenated fields, fill gaps
+        # Runs on final dict AFTER Pydantic serialization
+        # ════════════════════════════════════════════════════════
+        _postprocess_biz_data(biz_data, raw_text)
+
+        message = "Thành công"
+        if timed_out:
+            message = f"Thành công (cảnh báo: OCR timeout, limit: {per_file_timeout}s)"
+
+        return {"status": 200, "message": message, "data": biz_data, "rawText": raw_text}
+
+    except Exception as e:
+        elapsed = time.time() - file_start_time
+        logger.error(f"[DKKD] Unexpected error for {filename}: {e}", exc_info=True)
+        return {"status": 500, "message": f"Lỗi xử lý: {str(e)}", "data": None, "rawText": raw_text if 'raw_text' in locals() else None}
+
+
+
 @app.post(
     "/ocr-dkkd",
     summary="OCR Giấy đăng ký kinh doanh (Business Registration Certificate)",
@@ -1525,64 +1559,9 @@ async def detect_dkkd_ocr(
     with open(temp_file, "wb") as f:
         f.write(await file.read())
 
-    file_start_time = time.time()
-
-    try:
-        # ---- OCR ALL PAGES ----
-        ocr_result = run_vision_ocr(
-            str(temp_file),
-            model_name=config.VLLM_MODEL,
-            ocr_mode="plain",
-            pages=None,
-            timeout_seconds=per_file_timeout,
-        )
-
-        raw_text = ocr_result["raw_text"]
-        page_count = ocr_result.get("page_count", 1)
-        duration = ocr_result["duration_sec"]
-        timed_out = ocr_result.get("timed_out", False)
-
-        logger.info(
-            f"[DKKD] OCR done — file={file.filename}, pages={page_count}, "
-            f"duration={duration}s, chars={len(raw_text)}"
-        )
-
-        # ---- LLM extraction (primary) ----
-        llm_result = extract_dkkd_llm(raw_text, model=None)
-
-        if llm_result is not None:
-            # Transform flat LLM output → FE schema format
-            llm_result = _transform_llm_to_fe_format(llm_result)
-            try:
-                biz = BusinessRegistration(**llm_result)
-            except Exception as e:
-                logger.warning(f"[DKKD] Pydantic validation failed for LLM result, falling back: {e}")
-                llm_result = None
-
-        # ---- Regex fallback ----
-        if llm_result is None:
-            logger.info(f"[DKKD] LLM failed — using regex fallback for {file.filename}")
-            biz = parse_dkkd(raw_text)
-
-        # ---- Build response (FE contract: { status, message, data }) ----
-        biz_data = biz.model_dump()
-
-        # ════════════════════════════════════════════════════════
-        # POST-PROCESS biz_data: fix concatenated fields, fill gaps
-        # Runs on final dict AFTER Pydantic serialization
-        # ════════════════════════════════════════════════════════
-        _postprocess_biz_data(biz_data, raw_text)
-
-        message = "Thành công"
-        if timed_out:
-            message = f"Thành công (cảnh báo: OCR timeout, limit: {per_file_timeout}s)"
-
-        return {"status": 200, "message": message, "data": biz_data, "rawText": raw_text}
-
-    except Exception as e:
-        elapsed = time.time() - file_start_time
-        logger.error(f"[DKKD] Unexpected error for {file.filename}: {e}", exc_info=True)
-        return {"status": 500, "message": f"Lỗi xử lý: {str(e)}", "data": None, "rawText": raw_text if 'raw_text' in locals() else None}
+    return await run_in_threadpool(
+        _dkkd_process, str(temp_file), file.filename, per_file_timeout,
+    )
 
 
 # FILE ACCESS (DEBUG)

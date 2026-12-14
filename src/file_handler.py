@@ -133,6 +133,11 @@ def extract_pdf_page_bytes(filepath, page_index, target_dpi=300):
     # If 144 DPI results in a huge image (>3000px), scale down to fit MAX_DIM.
     if (width * zoom > MAX_DIM) or (height * zoom > MAX_DIM):
         zoom = MAX_DIM / max(width, height)
+    # The VLM client downsizes every image to TARGET_LONGEST_IMAGE_DIM anyway:
+    # render straight at that size instead of 300 DPI + PNG encode + resize.
+    target_dim = getattr(config, "TARGET_LONGEST_IMAGE_DIM", None)
+    if target_dim and max(width, height) * zoom > target_dim:
+        zoom = target_dim / max(width, height)
     zoom = max(zoom, 0.5)  # Minimum 50% zoom to ensure readability
 
     # fitz.Matrix applies uniform scaling in both dimensions
