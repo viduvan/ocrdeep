@@ -16,6 +16,10 @@ from concurrent.futures import ThreadPoolExecutor
 from starlette.concurrency import run_in_threadpool
 
 from src import file_handler, config
+from src.logging_setup import setup_logging
+from src.extractors.fpt_limiter import pop_last_status
+
+setup_logging()
 from src.vllm_service import stream_ocr_response, OCRTimeoutError
 from src.utils.table_guard import TableGuard
 from src.utils.pdf_text import extract_page_text
@@ -97,6 +101,9 @@ def _process_invoice_page(
     
     # ── Step 1: Try LLM extraction ──
     llm_result = extract_invoice_llm(raw_text, zoom_text)
+    llm_info = pop_last_status()  # llm_status, llm_latency_sec, throttle_wait_sec, tokens
+    metadata["llm"] = llm_info
+    fallback_reason = None
     
     if llm_result is not None:
         # LLM succeeded — validate and post-process
@@ -131,12 +138,15 @@ def _process_invoice_page(
             invoice = Invoice(**llm_result)
             return invoice, metadata
         except Exception as e:
+            fallback_reason = "pydantic_invalid"
             logger.warning(f"[LLM] Pydantic validation failed, falling back to regex — {page_label}: {e}")
     else:
-        logger.warning(f"[LLM] Extraction returned None — falling back to regex — {page_label}")
+        fallback_reason = llm_info.get("llm_status", "unknown")
+        logger.warning(f"[LLM] Extraction failed ({fallback_reason}) — falling back to regex — {page_label}")
     
     # ── Step 2: Fallback to Regex Parser ──
     metadata["extraction_method"] = "regex_fallback"
+    metadata["fallback_reason"] = fallback_reason
     logger.info(f"[FALLBACK] Using regex parser — {page_label}")
     
     invoice = parse_invoice_block_based(raw_text)
@@ -409,6 +419,35 @@ def run_vision_ocr(
     }
 
 
+# RESULT LOGGING
+# One line per request, easy to grep:  docker logs ocr-api-model | grep RESULT
+#   method=llm                      -> FPT LLM extraction used
+#   method=regex_fallback reason=X  -> FPT failed, X = timeout | rate_limit | connection_error |
+#                                      server_error | auth_error | no_api_key | empty_response |
+#                                      json_parse_failed | pydantic_invalid | error
+#   ocr=text_layer|vlm              -> where the text came from (per page)
+
+def _tok(x: Dict[str, Any]) -> str:
+    return f"{x.get('prompt_tokens')}->{x.get('completion_tokens')}"
+
+
+def _log_result(kind: str, filename: str, sources, metas, timings: Dict[str, Any]) -> None:
+    methods = [m.get("extraction_method") for m in metas]
+    reasons = [m.get("fallback_reason") for m in metas if m.get("fallback_reason")]
+    llm = [m.get("llm", {}) for m in metas]
+    level = logging.WARNING if reasons else logging.INFO
+    logger.log(
+        level,
+        f"[RESULT] {kind} file={filename!r} ocr={','.join(sources or [])} "
+        f"method={','.join(map(str, methods))} reason={','.join(reasons) or '-'} "
+        f"llm_status={','.join(str(x.get('llm_status')) for x in llm)} "
+        f"llm_sec={','.join(str(x.get('llm_latency_sec')) for x in llm)} "
+        f"wait_sec={','.join(str(x.get('throttle_wait_sec')) for x in llm)} "
+        f"tokens={','.join(_tok(x) for x in llm)} "
+        f"timings={timings}"
+    )
+
+
 # INVOICE PIPELINE (sync, runs in a worker thread)
 
 def _handle_invoice_file(
@@ -494,7 +533,13 @@ def _handle_invoice_file(
             },
         }
 
-    logger.info(f"[TIMING] invoice {filename}: {result_data['timings']} sources={result_data['text_sources']}")
+    if page_count > 1:
+        metas = result_data["extraction_metadata"]
+    else:
+        metas = [extraction_meta]
+        result_data["fallback_reason"] = extraction_meta.get("fallback_reason")
+        result_data["llm"] = extraction_meta.get("llm", {})
+    _log_result("invoice", filename, result_data["text_sources"], metas, result_data["timings"])
     if ocr_result.get("timed_out"):
         result_data["warning"] = f"OCR timeout - partial results (limit: {per_file_timeout}s)"
     return result_data
@@ -1474,7 +1519,10 @@ def _dkkd_process(temp_file: str, filename: str, per_file_timeout: int) -> Dict[
         )
 
         # ---- LLM extraction (primary) ----
+        t_llm = time.perf_counter()
         llm_result = extract_dkkd_llm(raw_text, model=None)
+        llm_info = pop_last_status()
+        fallback_reason = None if llm_result is not None else llm_info.get("llm_status", "unknown")
 
         if llm_result is not None:
             # Transform flat LLM output → FE schema format
@@ -1484,11 +1532,20 @@ def _dkkd_process(temp_file: str, filename: str, per_file_timeout: int) -> Dict[
             except Exception as e:
                 logger.warning(f"[DKKD] Pydantic validation failed for LLM result, falling back: {e}")
                 llm_result = None
+                fallback_reason = "pydantic_invalid"
 
         # ---- Regex fallback ----
         if llm_result is None:
-            logger.info(f"[DKKD] LLM failed — using regex fallback for {filename}")
+            logger.warning(f"[DKKD] LLM failed ({fallback_reason}) — using regex fallback for {filename}")
             biz = parse_dkkd(raw_text)
+
+        _log_result(
+            "dkkd", filename, ocr_result.get("page_sources"),
+            [{"extraction_method": "llm" if llm_result is not None else "regex_fallback",
+              "fallback_reason": fallback_reason, "llm": llm_info}],
+            {"ocr_sec": duration, "llm_sec": round(time.perf_counter() - t_llm, 3),
+             "total_sec": round(time.time() - file_start_time, 3)},
+        )
 
         # ---- Build response (FE contract: { status, message, data }) ----
         biz_data = biz.model_dump()

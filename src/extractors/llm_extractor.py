@@ -7,6 +7,7 @@ Usage:
     result = extract_invoice_llm(raw_text)
 """
 import functools
+import httpx
 import json
 import re
 import time
@@ -17,6 +18,7 @@ import openai
 from openai import OpenAI
 
 from src import config
+from src.extractors.fpt_limiter import call_fpt, update_last_status
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +200,8 @@ def _get_fpt_client() -> OpenAI:
     return OpenAI(
         base_url=config.FPT_API_BASE,
         api_key=api_key,
-        timeout=config.FPT_TIMEOUT,
+        timeout=httpx.Timeout(config.FPT_TIMEOUT, connect=config.FPT_CONNECT_TIMEOUT),
+        max_retries=config.FPT_MAX_RETRIES,
     )
 
 
@@ -286,67 +289,35 @@ def extract_invoice_llm(
     if zoom_text and zoom_text.strip():
         user_content += f"\n\n--- ADDITIONAL HEADER DETAIL (ZOOMED-IN) ---\n{zoom_text}"
     
-    start_time = time.time()
-    
-    try:
-        client = _get_fpt_client()
-        
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-            top_p=1,
-            stream=False,
-        )
-        
-        latency = time.time() - start_time
-        
-        raw_response = response.choices[0].message.content
-        if not raw_response:
-            logger.error(f"[LLM] Empty response from {model} (latency={latency:.1f}s, input={text_len} chars)")
-            return None
-        
-        result = _parse_llm_json(raw_response)
-        if result is None:
-            logger.warning(f"[LLM] JSON parse failed — model={model}, latency={latency:.1f}s, response_preview={raw_response[:200]}")
-            return None
-        
-        # Post-processing: clean template placeholders
-        result = _clean_placeholder_values(result)
-        
-        logger.info(
-            f"[LLM] Extraction OK — model={model}, latency={latency:.1f}s, "
-            f"invoiceID={result.get('invoiceID')}, "
-            f"totalAmount={result.get('totalAmount')}, "
-            f"items={len(result.get('itemList', []))}"
-        )
-        return result
-    
-    except ValueError as e:
-        # FPT_API_KEY not set
-        logger.error(f"[LLM] API key not configured: {e}")
+    raw_response = call_fpt(
+        _get_fpt_client,
+        model=model,
+        system_prompt=SYSTEM_PROMPT,
+        user_content=user_content,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        tag="[LLM]",
+    )
+    if raw_response is None:
+        return None  # status (timeout / rate_limit / ...) already recorded
+
+    result = _parse_llm_json(raw_response)
+    if result is None:
+        update_last_status(llm_status="json_parse_failed")
+        logger.warning(f"[LLM] JSON parse failed — model={model}, input={text_len} chars, "
+                       f"response_preview={raw_response[:200]}")
         return None
-    except openai.AuthenticationError as e:
-        logger.error(f"[LLM] Auth failed (key expired/invalid) — base_url={config.FPT_API_BASE}: {e}")
-        return None
-    except openai.APIConnectionError as e:
-        logger.error(f"[LLM] Connection failed to {config.FPT_API_BASE}: {e}")
-        return None
-    except openai.APITimeoutError as e:
-        latency = time.time() - start_time
-        logger.error(f"[LLM] Timeout after {latency:.1f}s (limit={config.FPT_TIMEOUT}s) — model={model}: {e}")
-        return None
-    except openai.RateLimitError as e:
-        logger.error(f"[LLM] Rate limit exceeded — model={model}: {e}")
-        return None
-    except Exception as e:
-        latency = time.time() - start_time
-        logger.error(f"[LLM] Unexpected error — {type(e).__name__}: {e} (model={model}, latency={latency:.1f}s)")
-        return None
+
+    # Post-processing: clean template placeholders
+    result = _clean_placeholder_values(result)
+
+    logger.info(
+        f"[LLM] Extraction OK — model={model}, "
+        f"invoiceID={result.get('invoiceID')}, "
+        f"totalAmount={result.get('totalAmount')}, "
+        f"items={len(result.get('itemList', []) or [])}"
+    )
+    return result
 
 
 def extract_invoice_llm_to_pydantic(

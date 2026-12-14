@@ -7,6 +7,7 @@ Usage:
     result = extract_dkkd_llm(raw_text)
 """
 import functools
+import httpx
 import json
 import re
 import time
@@ -17,6 +18,7 @@ import openai
 from openai import OpenAI
 
 from src import config
+from src.extractors.fpt_limiter import call_fpt, update_last_status
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +210,8 @@ def _get_fpt_client() -> OpenAI:
     return OpenAI(
         base_url=config.FPT_API_BASE,
         api_key=api_key,
-        timeout=config.FPT_TIMEOUT,
+        timeout=httpx.Timeout(config.FPT_TIMEOUT, connect=config.FPT_CONNECT_TIMEOUT),
+        max_retries=config.FPT_MAX_RETRIES,
     )
 
 
@@ -274,73 +277,33 @@ def extract_dkkd_llm(
         f"{raw_text}"
     )
 
-    start_time = time.time()
+    raw_response = call_fpt(
+        _get_fpt_client,
+        model=model,
+        system_prompt=DKKD_SYSTEM_PROMPT,
+        user_content=user_content,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        tag="[DKKD-LLM]",
+    )
+    if raw_response is None:
+        return None  # status (timeout / rate_limit / ...) already recorded
 
-    try:
-        client = _get_fpt_client()
-
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": DKKD_SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-            top_p=1,
-            stream=False,
-        )
-
-        latency = time.time() - start_time
-
-        raw_response = response.choices[0].message.content
-        if not raw_response:
-            logger.error(
-                f"[DKKD-LLM] Empty response from {model} "
-                f"(latency={latency:.1f}s, input={text_len} chars)"
-            )
-            return None
-
-        result = _parse_llm_json(raw_response)
-        if result is None:
-            logger.warning(
-                f"[DKKD-LLM] JSON parse failed — model={model}, "
-                f"latency={latency:.1f}s, response_preview={raw_response[:200]}"
-            )
-            return None
-
-        logger.info(
-            f"[DKKD-LLM] Extraction OK — model={model}, latency={latency:.1f}s, "
-            f"maSoDN={result.get('maSoDoanhNghiep')}, "
-            f"tenDN={result.get('tenDoanhNghiep')}, "
-            f"nguoiDDPL={len(result.get('nguoiDaiDienPhapLuat', []))}, "
-            f"thanhVienGV={len(result.get('thanhVienGopVon', []))}"
-        )
-        return result
-
-    except ValueError as e:
-        logger.error(f"[DKKD-LLM] API key not configured: {e}")
+    result = _parse_llm_json(raw_response)
+    if result is None:
+        update_last_status(llm_status="json_parse_failed")
+        logger.warning(f"[DKKD-LLM] JSON parse failed — model={model}, input={text_len} chars, "
+                       f"response_preview={raw_response[:200]}")
         return None
-    except openai.AuthenticationError as e:
-        logger.error(f"[DKKD-LLM] Auth failed (key expired/invalid) — base_url={config.FPT_API_BASE}: {e}")
-        return None
-    except openai.APIConnectionError as e:
-        logger.error(f"[DKKD-LLM] Connection failed to {config.FPT_API_BASE}: {e}")
-        return None
-    except openai.APITimeoutError as e:
-        latency = time.time() - start_time
-        logger.error(f"[DKKD-LLM] Timeout after {latency:.1f}s (limit={config.FPT_TIMEOUT}s) — model={model}: {e}")
-        return None
-    except openai.RateLimitError as e:
-        logger.error(f"[DKKD-LLM] Rate limit exceeded — model={model}: {e}")
-        return None
-    except Exception as e:
-        latency = time.time() - start_time
-        logger.error(
-            f"[DKKD-LLM] Unexpected error — {type(e).__name__}: {e} "
-            f"(model={model}, latency={latency:.1f}s)"
-        )
-        return None
+
+    logger.info(
+        f"[DKKD-LLM] Extraction OK — model={model}, "
+        f"maSoDN={result.get('maSoDoanhNghiep')}, "
+        f"tenDN={result.get('tenDoanhNghiep')}, "
+        f"nguoiDDPL={len(result.get('nguoiDaiDienPhapLuat', []) or [])}, "
+        f"thanhVienGV={len(result.get('thanhVienGopVon', []) or [])}"
+    )
+    return result
 
 
 def extract_dkkd_llm_to_pydantic(raw_text: str, **kwargs):
