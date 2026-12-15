@@ -1,25 +1,14 @@
-"""
-LLM-based invoice extraction using FPT Cloud Qwen3-32B.
-Replaces regex block parser for OCR text → structured JSON conversion.
-
-Usage:
-    from src.extractors.llm_extractor import extract_invoice_llm
-    result = extract_invoice_llm(raw_text)
-"""
-import json
-import re
-import time
+"""Invoice field extraction from OCR text with the FPT LLM."""
 import logging
+import re
+from datetime import datetime
 from typing import Optional
 
-import openai
-from openai import OpenAI
-
-from src import config
+from src.clients import fpt
+from src.clients.fpt import parse_json_response, update_last_status
 
 logger = logging.getLogger(__name__)
 
-# ── System Prompt ─────────────────────────────────────────────────────────────
 SYSTEM_PROMPT = """You are an expert invoice/commercial document data extractor.
 Your task is to extract structured data from OCR text of invoices and commercial documents.
 
@@ -186,206 +175,81 @@ Return a JSON object with these exact fields (use null for missing values):
 IMPORTANT: Return ONLY the JSON object. No markdown, no code fences, no explanation."""
 
 
-def _get_fpt_client() -> OpenAI:
-    """Create OpenAI-compatible client for FPT Cloud."""
-    api_key = config.FPT_API_KEY
-    if not api_key:
-        raise ValueError(
-            "FPT_API_KEY not set. Export it or add to .env file: FPT_API_KEY='your-key'"
-        )
-    return OpenAI(
-        base_url=config.FPT_API_BASE,
-        api_key=api_key,
-        timeout=config.FPT_TIMEOUT,
-    )
-
-
-def _clean_json_response(text: str) -> str:
-    """Strip markdown fences and thinking tags from LLM response."""
-    # Remove <think>...</think> blocks (Qwen3 thinking mode)
-    text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
-    text = text.strip()
-    
-    # Remove markdown code fences
-    if text.startswith("```"):
-        # Remove opening fence (```json or ```)
-        text = re.sub(r'^```(?:json)?\s*\n?', '', text)
-        # Remove closing fence
-        text = re.sub(r'\n?```\s*$', '', text)
-    
-    return text.strip()
-
-
-def _parse_llm_json(raw_response: str) -> Optional[dict]:
-    """Parse LLM response into dict, handling common issues."""
-    cleaned = _clean_json_response(raw_response)
-    
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError as e:
-        logger.warning(f"JSON parse failed: {e}")
-        logger.debug(f"Raw response (first 500 chars): {cleaned[:500]}")
-        
-        # Try to extract JSON object from the response
-        match = re.search(r'\{[\s\S]*\}', cleaned)
-        if match:
-            try:
-                return json.loads(match.group())
-            except json.JSONDecodeError:
-                pass
-        
-        return None
-
-
-# Regex to detect template placeholder values
+# Template placeholders such as [Invoice.No] or {field_name} returned verbatim by the model.
 _PLACEHOLDER_RE = re.compile(r'^\[.*\]$|^\{.*\}$|^\{\{.*\}\}$')
 
 
 def _clean_placeholder_values(result: dict) -> dict:
-    """Remove template placeholder values like [Invoice.No], {field_name}."""
     if not result:
         return result
-    
     for key, val in list(result.items()):
-        if key == 'itemList':
+        if key == "itemList":
             continue
         if isinstance(val, str) and _PLACEHOLDER_RE.match(val.strip()):
             result[key] = None
-    
     return result
 
 
 def extract_invoice_llm(
     raw_text: str,
     zoom_text: str = "",
-    model: str = None,
+    model: Optional[str] = None,
     temperature: float = 0.0,
     max_tokens: int = 4096,
+    system_prompt: Optional[str] = None,
 ) -> Optional[dict]:
+    """Return invoice fields as a dict, or None on any failure (caller falls back to regex).
+
+    system_prompt: override SYSTEM_PROMPT (the /trade VAT and commercial invoice endpoints pass their own).
     """
-    Extract invoice fields from OCR text using FPT Cloud LLM.
-    
-    Args:
-        raw_text: OCR text from DeepSeek-OCR (full page)
-        zoom_text: OCR text from zoom-in crop (header area), if available
-        model: Override model name (default: FPT_MODEL)
-        temperature: LLM temperature (0.0 = deterministic)
-        max_tokens: Max output tokens
-        
-    Returns:
-        dict with invoice fields, or None if extraction failed.
-        Returns None on ANY error — caller should fallback to regex.
-    """
-    model = model or config.FPT_MODEL
-    text_len = len(raw_text) + len(zoom_text or "")
-    
-    # Combine raw text and zoom text for maximum context
     user_content = f"Extract invoice data from this OCR text:\n\n{raw_text}"
     if zoom_text and zoom_text.strip():
         user_content += f"\n\n--- ADDITIONAL HEADER DETAIL (ZOOMED-IN) ---\n{zoom_text}"
-    
-    start_time = time.time()
-    
-    try:
-        client = _get_fpt_client()
-        
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-            top_p=1,
-            stream=False,
-        )
-        
-        latency = time.time() - start_time
-        
-        raw_response = response.choices[0].message.content
-        if not raw_response:
-            logger.error(f"[LLM] Empty response from {model} (latency={latency:.1f}s, input={text_len} chars)")
-            return None
-        
-        result = _parse_llm_json(raw_response)
-        if result is None:
-            logger.warning(f"[LLM] JSON parse failed — model={model}, latency={latency:.1f}s, response_preview={raw_response[:200]}")
-            return None
-        
-        # Post-processing: clean template placeholders
-        result = _clean_placeholder_values(result)
-        
-        logger.info(
-            f"[LLM] Extraction OK — model={model}, latency={latency:.1f}s, "
-            f"invoiceID={result.get('invoiceID')}, "
-            f"totalAmount={result.get('totalAmount')}, "
-            f"items={len(result.get('itemList', []))}"
-        )
-        return result
-    
-    except ValueError as e:
-        # FPT_API_KEY not set
-        logger.error(f"[LLM] API key not configured: {e}")
-        return None
-    except openai.AuthenticationError as e:
-        logger.error(f"[LLM] Auth failed (key expired/invalid) — base_url={config.FPT_API_BASE}: {e}")
-        return None
-    except openai.APIConnectionError as e:
-        logger.error(f"[LLM] Connection failed to {config.FPT_API_BASE}: {e}")
-        return None
-    except openai.APITimeoutError as e:
-        latency = time.time() - start_time
-        logger.error(f"[LLM] Timeout after {latency:.1f}s (limit={config.FPT_TIMEOUT}s) — model={model}: {e}")
-        return None
-    except openai.RateLimitError as e:
-        logger.error(f"[LLM] Rate limit exceeded — model={model}: {e}")
-        return None
-    except Exception as e:
-        latency = time.time() - start_time
-        logger.error(f"[LLM] Unexpected error — {type(e).__name__}: {e} (model={model}, latency={latency:.1f}s)")
+
+    raw = fpt.chat(
+        system_prompt=system_prompt or SYSTEM_PROMPT,
+        user_content=user_content,
+        model=model,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        tag="[LLM]",
+    )
+    if raw is None:
         return None
 
+    result = parse_json_response(raw, tag="[LLM]")
+    if result is None:
+        update_last_status(llm_status="json_parse_failed")
+        logger.warning(f"[LLM] JSON parse failed — input={len(raw_text) + len(zoom_text or '')} chars, "
+                       f"response_preview={raw[:200]}")
+        return None
 
-def extract_invoice_llm_to_pydantic(
-    raw_text: str,
-    zoom_text: str = "",
-    **kwargs,
-):
-    """
-    Extract invoice and return as Pydantic Invoice model.
-    Falls back to None if extraction or validation fails.
-    """
+    result = _clean_placeholder_values(result)
+    logger.info(
+        f"[LLM] Extraction OK — invoiceID={result.get('invoiceID')}, "
+        f"totalAmount={result.get('totalAmount')}, items={len(result.get('itemList', []) or [])}"
+    )
+    return result
+
+
+def extract_invoice_llm_to_pydantic(raw_text: str, zoom_text: str = "", **kwargs):
+    """Like extract_invoice_llm but returns an Invoice model (None on failure)."""
     from src.schemas.invoice import Invoice
-    
+
     result = extract_invoice_llm(raw_text, zoom_text, **kwargs)
     if result is None:
         return None
-    
     try:
-        # Handle date conversion: LLM returns YYYY-MM-DD, Pydantic expects date
         invoice_date = result.get("invoiceDate")
         if invoice_date and isinstance(invoice_date, str):
-            from datetime import datetime
-            try:
-                result["invoiceDate"] = datetime.strptime(
-                    invoice_date, "%Y-%m-%d"
-                ).date()
-            except ValueError:
-                # Try other common formats
-                for fmt in ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y"]:
-                    try:
-                        result["invoiceDate"] = datetime.strptime(
-                            invoice_date, fmt
-                        ).date()
-                        break
-                    except ValueError:
-                        continue
-                else:
-                    result["invoiceDate"] = None
-        
-        invoice = Invoice(**result)
-        return invoice
+            result["invoiceDate"] = None
+            for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y"):
+                try:
+                    result["invoiceDate"] = datetime.strptime(invoice_date, fmt).date()
+                    break
+                except ValueError:
+                    continue
+        return Invoice(**result)
     except Exception as e:
         logger.warning(f"Pydantic validation failed: {e}")
         return None

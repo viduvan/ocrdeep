@@ -1,50 +1,48 @@
-# src/config.py
-import sys
+"""Runtime settings; every value can be overridden by an environment variable."""
 import os
 
-APP_VERSION = "v1"
 
-# vLLM inference server
-# Can be overridden by environment variables (e.g., in Docker)
+def _int(name: str, default: int) -> int:
+    return int(os.getenv(name, str(default)))
+
+
+def _flag(name: str, default: bool) -> bool:
+    return os.getenv(name, "1" if default else "0") == "1"
+
+
+# vLLM / olmOCR
 VLLM_HOST = os.getenv("VLLM_HOST", "http://127.0.0.1:8000/v1")
 VLLM_MODEL = os.getenv("VLLM_MODEL", "allenai/olmOCR-2-7B-1025-FP8")
+TARGET_LONGEST_IMAGE_DIM = _int("TARGET_LONGEST_IMAGE_DIM", 1536)
+INFERENCE_PARAMS = {"temperature": 0.0, "max_tokens": 2048}
+DEFAULT_OCR_MODE = "plain"
 
-# olmOCR works best with high-res images (longest dimension in px)
-TARGET_LONGEST_IMAGE_DIM = int(os.getenv("TARGET_LONGEST_IMAGE_DIM", "1536"))  #2048
-
-# Inference parameters for olmOCR
-INFERENCE_PARAMS = {
-    "temperature": 0.0,
-    "max_tokens": 2048,  # Đủ cho tài liệu ngắn (ĐKKD, hóa đơn, CCCD)
-}
-
-# olmOCR uses its own prompt format (YAML front matter)
-# These keys are kept for backward compatibility with api_server.py routing
-PROMPTS = {
-    "markdown": "olmocr_v4",
-    "plain":  "olmocr_v4",
-    "header_only": "olmocr_v4",
-    "dkkd": "olmocr_v4",
-}
-
-
-
-DEFAULT_OCR_MODE = "plain" 
-
-# Hard timeout for OCR inference (seconds)
-# olmOCR 7B is larger than DeepSeek 3.3B — may need more time
+# Timeouts (seconds)
 OCR_TIMEOUT_SECONDS = 90
-
-# Separate timeout for Zoom OCR (header crop is smaller, should be faster)
 ZOOM_OCR_TIMEOUT_SECONDS = 45
-
-# Per-page timeout for multi-page PDF OCR (each page gets this much time)
 MULTIPAGE_OCR_TIMEOUT_SECONDS = 60
 
-# ── FPT Cloud LLM Configuration ─────────────────────────────────────
-# Used by src/extractors/llm_extractor.py for invoice data extraction
-# Can be overridden by environment variables (e.g., via .env file in Docker)
+# PDF text layer (skip the VLM for digital PDFs; falls back automatically)
+USE_PDF_TEXT_LAYER_INVOICE = _flag("USE_PDF_TEXT_LAYER_INVOICE", True)
+USE_PDF_TEXT_LAYER_DKKD = _flag("USE_PDF_TEXT_LAYER_DKKD", True)
+PDF_TEXT_MIN_CHARS = _int("PDF_TEXT_MIN_CHARS", 150)
+USE_PDF_TEXT_LAYER_TRADE = _flag("USE_PDF_TEXT_LAYER_TRADE", True)
+
+# Concurrency
+OCR_MAX_PARALLEL = _int("OCR_MAX_PARALLEL", 32)  # in-flight requests to vLLM
+LLM_MAX_PARALLEL = _int("LLM_MAX_PARALLEL", 8)  # in-flight per-page FPT calls
+ZOOM_MAX_TOKENS = _int("ZOOM_MAX_TOKENS", 1024)
+
+# FPT AI Marketplace LLM (field extraction)
 FPT_API_BASE = os.getenv("FPT_API_BASE", "https://mkp-api.fptcloud.com/v1")
 FPT_API_KEY = os.getenv("FPT_API_KEY", "")
 FPT_MODEL = os.getenv("FPT_MODEL", "gemma-4-31B-it")
-FPT_TIMEOUT = int(os.getenv("FPT_TIMEOUT", "60"))
+FPT_TIMEOUT = _int("FPT_TIMEOUT", 90)  # read timeout per attempt
+FPT_CONNECT_TIMEOUT = float(os.getenv("FPT_CONNECT_TIMEOUT", "5"))
+FPT_MAX_RETRIES = _int("FPT_MAX_RETRIES", 1)
+# Client-side guard, a bit under the key's plan (Default: 100k TPM, 50 RPM)
+FPT_TPM_LIMIT = _int("FPT_TPM_LIMIT", 90000)
+FPT_RPM_LIMIT = _int("FPT_RPM_LIMIT", 45)
+
+# Trade documents (/trade/*)
+TRADE_LLM_MAX_TOKENS = _int("TRADE_LLM_MAX_TOKENS", 6144)

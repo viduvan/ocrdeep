@@ -34,14 +34,12 @@ def normalize_invoice_output(raw_text: str) -> dict:
         "itemList": [],
     }
 
-    # ---- HEADER / PARTY INFO ----
     parse_header_info(cleaned_text, invoice)
     parse_seller_buyer(cleaned_text, invoice)
 
-    # ---- TABLE (HTML PRIMARY) ----
+    # HTML table is the primary item source; text rows are the fallback
     invoice["itemList"] = parse_items_from_table(cleaned_text)
 
-    # ---- FALLBACK: TABLE TEXT ----
     if not invoice["itemList"]:
         invoice["itemList"] = parse_table_from_text(lines)
 

@@ -1,17 +1,6 @@
-# src/olmocr/front_matter.py
-"""
-YAML front matter parser for olmOCR model output.
-Extracted from: olmocr/train/front_matter.py (allenai/olmocr)
-
-olmOCR model returns:
----
-primary_language: vi
-is_rotation_valid: True
-rotation_correction: 0
-is_table: False
-is_diagram: False
----
-Actual OCR text content here...
+"""YAML front matter parser for olmOCR model output.
+Extracted from: olmocr/train/front_matter.py (allenai/olmocr).
+Output is a '---'-delimited YAML header (language, rotation, table/diagram flags) followed by the page text.
 """
 
 import logging
@@ -61,7 +50,7 @@ class FrontMatterParser:
         kwargs = {}
 
         for field_name, field_type in field_info.items():
-            # Special handling for natural_text in PageResponse
+            # natural_text comes from the body, not the front matter
             if field_name == "natural_text" and self.front_matter_class == PageResponse:
                 kwargs[field_name] = text if text else None
                 continue
@@ -88,14 +77,6 @@ class FrontMatterParser:
         return self.front_matter_class(**kwargs)
 
     def parse(self, model_output: str) -> Any:
-        """
-        Parse full model output into a PageResponse (or dict).
-        
-        Args:
-            model_output: Raw text from olmOCR model
-            
-        Returns:
-            PageResponse dataclass with front matter metadata + natural_text
-        """
+        """Parse model output into a PageResponse (or a dict if no front matter class is set)."""
         front_matter, text = self._extract_front_matter_and_text(model_output)
         return self._parse_front_matter(front_matter, text)

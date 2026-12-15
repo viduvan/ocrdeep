@@ -1,5 +1,5 @@
 """
-Test script: Verify _process_invoice_page() works with LLM pipeline.
+Test script: Verify process_invoice_page() works with LLM pipeline.
 Bypasses OCR step — directly passes raw_text + zoom_text from test cases.
 """
 import sys, os, json, logging
@@ -19,20 +19,20 @@ if env_file.exists():
             key, val = line.split("=", 1)
             os.environ[key.strip()] = val.strip().strip('"').strip("'")
 
-from src.api_server import _process_invoice_page
+from src.services.invoice import process_invoice_page
 from tests.test_cases_gtgt import rawtext_04, zoomtext_04
 
 print("=" * 70)
-print("TEST: _process_invoice_page() with Case 04 (GTGT invoice)")
+print("TEST: process_invoice_page() with Case 04 (GTGT invoice)")
 print("=" * 70)
 
 raw = rawtext_04()
 zoom = zoomtext_04()
 
 print(f"\nInput: raw_text={len(raw)} chars, zoom_text={len(zoom)} chars")
-print("Calling _process_invoice_page()...\n")
+print("Calling process_invoice_page()...\n")
 
-invoice, metadata = _process_invoice_page(raw, zoom, page_label="test_case_04")
+invoice, metadata = process_invoice_page(raw, zoom, page_label="test_case_04")
 
 print("\n" + "=" * 70)
 print(f"extraction_method: {metadata['extraction_method']}")

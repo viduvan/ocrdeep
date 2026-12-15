@@ -128,3 +128,7 @@ debug_*.py
 
 .~lock.benchmark_commercial.xlsx#
 .~lock.benchmark_gtgt.xlsx#
+# ===========================
+# graphify (generated knowledge graph)
+# ===========================
+graphify-out/

@@ -1,4 +1,3 @@
-# src/parsers/block_bol_parser.py
 """
 Block-based parser for Bill of Lading (B/L) documents.
 Extracts shipper, consignee, notify party, vessel/port info, cargo details,
@@ -34,10 +33,7 @@ def clean_lines(raw_text: str) -> List[str]:
 
 
 def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
-    """
-    Detect B/L document sections:
-    shipper, consignee, notify_party, shipping, cargo, freight, signature
-    """
+    """Split lines into B/L sections keyed by block name."""
     blocks = {
         "shipper": [],
         "consignee": [],
@@ -49,7 +45,7 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         "signature": [],
     }
 
-    # Filter out ZOOM TEXT section
+    # Ignore everything after the ZOOM TEXT marker
     filtered_lines = []
     for line in lines:
         if '--- ZOOM TEXT ---' in line or '---ZOOM TEXT---' in line:
@@ -62,7 +58,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
     for line in lines:
         low = line.lower().strip()
 
-        # ===== SHIPPER =====
         if any(k in low for k in [
             "shipper (complete name",
             "shipper (name",
@@ -74,7 +69,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ]) or low == "shipper" or (low.startswith("shipper ") and "receipt" not in low and "load" not in low and "seal" not in low and "pack" not in low and "declared" not in low):
             current = "shipper"
 
-        # ===== CONSIGNEE =====
         elif any(k in low for k in [
             "consignee (complete name",
             "consignee (name",
@@ -87,7 +81,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ]) or low == "consignee" or (low.startswith("consignee ") and "reference" not in low):
             current = "consignee"
 
-        # ===== NOTIFY PARTY =====
         elif any(k in low for k in [
             "notify party",
             "notify address",
@@ -96,7 +89,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ]):
             current = "notify_party"
 
-        # ===== SHIPPING DETAILS (vessel, port, etc) =====
         elif any(k in low for k in [
             "pre-carriage by",
             "pre-contract by",
@@ -114,7 +106,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ]):
             current = "shipping"
 
-        # ===== CARGO (goods description, weight, measurement) =====
         elif any(k in low for k in [
             "marks & number",
             "marks and number",
@@ -132,7 +123,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ]):
             current = "cargo"
 
-        # ===== FREIGHT =====
         elif any(k in low for k in [
             "freight & charges",
             "freight and charges",
@@ -151,7 +141,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ]):
             current = "freight"
 
-        # ===== SIGNATURE =====
         elif any(k in low for k in [
             "as agent for the carrier",
             "for the carrier",
@@ -160,7 +149,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ]):
             current = "signature"
 
-        # ===== B/L HEADER (carrier name, B/L number) =====
         elif any(k in low for k in [
             "bill of lading",
             "b/l no",
@@ -185,14 +173,13 @@ def parse_shipper(block: List[str], bol: BillOfLading):
 
         # Skip the section label itself
         if any(k in low for k in ["shipper (complete", "shipper (name", "shipper:"]) or low == "shipper":
-            # Check if there's a value after the label
             if ":" in clean:
                 val = clean.split(":", 1)[-1].strip()
                 if val and not bol.shipperName:
                     bol.shipperName = val
             continue
 
-        # Tel/Fax (both go to shipperTel)
+        # Tel/fax lines are not name/address lines; tel goes to shipperTel
         tel_m = re.search(r'TEL[.:\s]*([+\d\-\s]+)', clean, re.I)
         fax_m = re.search(r'FAX[.:\s]*([+\d\-\s]+)', clean, re.I)
         if tel_m:
@@ -201,7 +188,6 @@ def parse_shipper(block: List[str], bol: BillOfLading):
         if tel_m or fax_m:
             continue
 
-        # Skip pipe tables
         if clean.startswith("|"):
             continue
 
@@ -230,14 +216,12 @@ def parse_consignee(block: List[str], bol: BillOfLading):
                     bol.consigneeName = val
             continue
 
-        # Tax ID
         tax_m = re.search(r'TAX\s*(?:ID|CODE)[:\s]*([0-9\-]+)', clean, re.I)
         if tax_m:
             if not bol.consigneeTaxId:
                 bol.consigneeTaxId = tax_m.group(1).strip()
             continue
 
-        # Skip pipe tables
         if clean.startswith("|"):
             continue
 
@@ -257,7 +241,6 @@ def parse_notify_party(block: List[str], bol: BillOfLading):
         low = line.lower().strip()
         clean = line.strip()
 
-        # Skip label
         if "notify party" in low and ":" not in clean:
             continue
         if "notify party" in low and ":" in clean:
@@ -266,7 +249,6 @@ def parse_notify_party(block: List[str], bol: BillOfLading):
                 bol.notifyParty = val
             continue
 
-        # Skip pipe tables and empty
         if clean.startswith("|") or len(clean) < 2:
             continue
 
@@ -278,20 +260,15 @@ def parse_notify_party(block: List[str], bol: BillOfLading):
 
 def parse_shipping(block: List[str], bol: BillOfLading):
     """Extract vessel, port, and routing info from shipping block.
-    
-    B/L pipe-tables typically have headers on one row and values on the next:
-    | Ocean Vessel / Voy. No. | Port of Loading. | ...  |
-    | CA NAGOYA 2451W          | NANSHA PORT, CHINA | |
+
+    Pipe tables put headers on one row and values on the next.
     """
-    # Two-pass approach for pipe tables
-    # First collect all pipe-table rows
     pipe_rows = []
     non_pipe_lines = []
     for line in block:
         clean = line.strip()
         if clean.startswith("|"):
             cells = [c.strip() for c in clean.split("|")]
-            # Remove empty first/last cells from split
             if cells and cells[0] == '':
                 cells = cells[1:]
             if cells and cells[-1] == '':
@@ -300,7 +277,6 @@ def parse_shipping(block: List[str], bol: BillOfLading):
         else:
             non_pipe_lines.append(clean)
 
-    # Process pipe-table rows: header row → value row pairs
     FIELD_MAP = {
         "ocean vessel": "vesselVoyage",
         "voy": "vesselVoyage",
@@ -315,7 +291,6 @@ def parse_shipping(block: List[str], bol: BillOfLading):
     i = 0
     while i < len(pipe_rows):
         header_cells = pipe_rows[i]
-        # Check if this row contains header labels
         header_mapping = {}  # col_index -> field_name
         for col_idx, cell in enumerate(header_cells):
             cl = cell.lower().rstrip('.').strip()
@@ -325,7 +300,6 @@ def parse_shipping(block: List[str], bol: BillOfLading):
                     break
 
         if header_mapping and i + 1 < len(pipe_rows):
-            # Next row has the values
             value_cells = pipe_rows[i + 1]
             for col_idx, field_name in header_mapping.items():
                 if col_idx < len(value_cells):
@@ -343,38 +317,33 @@ def parse_shipping(block: List[str], bol: BillOfLading):
                             bol.placeOfDelivery = val
                         elif field_name == "typeOfMovement" and not bol.typeOfMovement:
                             bol.typeOfMovement = val.upper()
-            i += 2  # Skip both header and value rows
+            i += 2
             continue
 
         i += 1
 
-    # Non-pipe-table lines: try label:value patterns
+    # Non-table lines: label:value patterns
     for clean in non_pipe_lines:
-        # Ocean Vessel
         m = re.search(r'(?:Ocean\s+Vessel|Vessel)[/\s]*(?:Voy\.?\s*No\.?)?[:\s]+(.+)', clean, re.I)
         if m and not bol.vesselVoyage:
             bol.vesselVoyage = m.group(1).strip()
             continue
 
-        # Port of Loading
         m = re.search(r'Port\s+of\s+Loading[.:\s]+(.+)', clean, re.I)
         if m and not bol.portOfLoading:
             bol.portOfLoading = m.group(1).strip()
             continue
 
-        # Port of Discharge
         m = re.search(r'Port\s+of\s+Discharge[.:\s]+(.+)', clean, re.I)
         if m and not bol.portOfDischarge:
             bol.portOfDischarge = m.group(1).strip()
             continue
 
-        # Place of Receipt
         m = re.search(r'Place\s+of\s+Receipt[.:\s]+(.+)', clean, re.I)
         if m and not bol.placeOfReceipt:
             bol.placeOfReceipt = m.group(1).strip()
             continue
 
-        # Place of Delivery
         m = re.search(r'Place\s+of\s+Delivery[.:\s]+(.+)', clean, re.I)
         if m and not bol.placeOfDelivery:
             bol.placeOfDelivery = m.group(1).strip()
@@ -389,7 +358,6 @@ def parse_cargo(block: List[str], bol: BillOfLading):
         clean = line.strip()
         low = clean.lower()
 
-        # Container No / Seal No
         container_m = re.search(r'([A-Z]{4}\d{7})', clean)
         if container_m and not bol.containerNo:
             bol.containerNo = container_m.group(1)
@@ -399,37 +367,31 @@ def parse_cargo(block: List[str], bol: BillOfLading):
         if seal_m and not bol.sealNo:
             bol.sealNo = seal_m.group(1)
 
-        # Gross Weight
         weight_m = re.search(r'(\d[\d,\.]+)\s*(?:KGS|KG|KGM)', clean, re.I)
         if weight_m and not bol.grossWeight:
             bol.grossWeight = weight_m.group(0).strip()
 
-        # Net Weight
         nw_m = re.search(r'NET\s*WEIGHT[:\s]*(\d[\d,\.]+\s*(?:KGS|KG)?)', clean, re.I)
         if nw_m and not bol.netWeight:
             bol.netWeight = nw_m.group(1).strip()
 
-        # Measurement
         meas_m = re.search(r'(\d[\d,\.]+)\s*(?:CBM|M[³3])', clean, re.I)
         if meas_m and not bol.measurement:
             bol.measurement = meas_m.group(0).strip()
 
-        # HS Code (capture for BolItem)
+        # HS code is kept for the BolItem
         hs_m = re.search(r'HS[:\s]*(?:CODE)?[:\s]*(\d[\d\.]{3,})', clean, re.I)
         if hs_m and not hs_code:
             hs_code = hs_m.group(1).strip()
 
-        # Packages count (10 PALLETS, 4 PACKAGES, 1 CASE, etc.)
         pkg_m = re.search(r'(\d+)\s*(?:PACKAGE|PALLET|CASE|CARTON|SETS|PCS)', clean, re.I)
         if pkg_m and not bol.packages:
             bol.packages = pkg_m.group(0).strip()
 
-        # Type of Movement: CY-CY, CFS-CFS
         mov_m = re.search(r'\b(C[YF]S?-C[YF]S?)\b', clean, re.I)
         if mov_m and not bol.typeOfMovement:
             bol.typeOfMovement = mov_m.group(1).upper()
 
-        # Trade Term: FOB, CIF, CFR, etc.
         trade_m = re.search(r'\bTRADE\s*TERM[:\s]*(FOB|CIF|CFR|CIP|FCA|EXW|DAP|DDP)\b', clean, re.I)
         if trade_m and not bol.tradeTerm:
             bol.tradeTerm = trade_m.group(1).upper()
@@ -439,27 +401,24 @@ def parse_cargo(block: List[str], bol: BillOfLading):
             if trade_m2:
                 bol.tradeTerm = trade_m2.group(1).upper()
 
-        # L/C Number
         lc_m = re.search(r'L/C\s*(?:NUMBER|NO\.?)?[:\s]*([A-Z0-9]+)', clean, re.I)
         if lc_m and not bol.lcNumber:
             bol.lcNumber = lc_m.group(1).strip()
 
-        # Shipped on Board date
         sob_m = re.search(r'SHIPPED\s+ON\s+BOARD', clean, re.I)
         if sob_m and not bol.shippedOnBoardDate:
-            # Try to find date in same line or nearby (YYYY/MM/DD or DDMMMYYYY)
+            # Date formats: YYYY/MM/DD or DDMMMYYYY
             date_m = re.search(r'(\d{4}/\d{2}/\d{2}|\d{2}[A-Z]{3}\d{4})', clean)
             if date_m:
                 bol.shippedOnBoardDate = date_m.group(1)
 
-        # Shipping Marks
         marks_m = re.search(r'(?:SHIPPING\s*)?MARKS[:\s]+(.+)', clean, re.I)
         if marks_m and not bol.shippingMarks:
             val = marks_m.group(1).strip()
             if val and len(val) > 1:
                 bol.shippingMarks = val
 
-        # Description of goods
+        # Skip boilerplate and column-header lines
         if "shipper's load" in low or "shipper load" in low or "s.t.c." in low:
             continue
         if any(k in low for k in ["marks & number", "marks and number", "container no",
@@ -485,7 +444,7 @@ def parse_cargo(block: List[str], bol: BillOfLading):
                     bol.packages = pkg_m2.group(0).strip()
             continue
 
-        # Collect goods description
+        # Goods description: non-numeric lines containing goods keywords
         if len(clean) > 5 and not container_m and not weight_m and not meas_m and not hs_m:
             if not any(k in low for k in ["road,", "city,", "china", "vietnam", "viet nam",
                                            "made in", "6/f block", "phase 3"]):
@@ -501,13 +460,11 @@ def parse_cargo(block: List[str], bol: BillOfLading):
     if description_parts and not bol.description:
         bol.description = "; ".join(description_parts)
 
-    # Create BolItem if we have description or HS code
     if (description_parts or hs_code) and not bol.itemList:
         item = BolItem(
             description="; ".join(description_parts) if description_parts else None,
             hsCode=hs_code,
         )
-        # Try to parse weight/quantity as float for the item
         if bol.grossWeight:
             try:
                 item.grossWeight = float(re.sub(r'[^\d.]', '', bol.grossWeight.split('KG')[0].replace(',', '')))
@@ -527,24 +484,23 @@ def parse_freight(block: List[str], bol: BillOfLading):
         clean = line.strip()
         low = clean.lower()
 
-        # Freight terms
         if "freight collect" in low and not bol.freightTerms:
             bol.freightTerms = "FREIGHT COLLECT"
         elif "freight prepaid" in low and not bol.freightTerms:
             bol.freightTerms = "FREIGHT PREPAID"
 
-        # Number of originals: THREE (3)
+        # Number of originals, e.g. THREE (3)
         orig_m = re.search(r'(?:No\.?\s*of\s*Original|Original)\s*B.*?L\s*(.+)', clean, re.I)
         if orig_m and not bol.numberOfOriginals:
             val = re.sub(r'[\s|]+$', '', orig_m.group(1)).strip()
             bol.numberOfOriginals = val
 
-        # Total containers in words: SAY ONE (1) CASE ONLY / SAY ONE (1X40'HQ) CONTAINER ONLY
+        # Total in words, e.g. SAY ONE (1X40'HQ) CONTAINER ONLY
         say_m = re.search(r'(SAY\s+.+(?:ONLY|CONTAINER))', clean, re.I)
         if say_m and not bol.totalContainers:
             bol.totalContainers = say_m.group(1).strip()
 
-        # Laden on board / Shipped on board date
+        # On-board date also serves as issue date fallback
         laden_m = re.search(r'(?:LADEN\s+ON\s+BOARD|SHIPPED\s+ON\s+BOARD)', clean, re.I)
         if laden_m:
             date_m = re.search(r'(\d{2}[A-Z]{3}\d{4}|\d{4}/\d{2}/\d{2})', clean)
@@ -554,7 +510,6 @@ def parse_freight(block: List[str], bol: BillOfLading):
                 if not bol.issueDate:
                     bol.issueDate = date_m.group(1)
 
-        # Place and date of Issue
         issue_m = re.search(r'Place\s+and\s+date\s+of\s+Issue', clean, re.I)
         if issue_m:
             cells = [c.strip() for c in clean.split("|") if c.strip()]
@@ -567,13 +522,12 @@ def parse_freight(block: List[str], bol: BillOfLading):
                 elif len(cell) > 3 and not date_m and not bol.issuePlace:
                     bol.issuePlace = cell
 
-        # Standalone date pattern: 03JAN2025 or 2025/12/15
+        # Standalone date, e.g. 03JAN2025 or 2025/12/15
         if not bol.issueDate:
             date_m = re.search(r'(\d{2}[A-Z]{3}\d{4}|\d{4}/\d{2}/\d{2})', clean)
             if date_m:
                 bol.issueDate = date_m.group(1)
 
-        # Type of Movement: CY-CY, CFS-CFS (also check in freight block)
         mov_m = re.search(r'\b(C[YF]S?-C[YF]S?)\b', clean, re.I)
         if mov_m and not bol.typeOfMovement:
             bol.typeOfMovement = mov_m.group(1).upper()
@@ -585,24 +539,21 @@ def parse_header(block: List[str], bol: BillOfLading):
         clean = line.strip()
         low = clean.lower()
 
-        # B/L No: JWFEM24120648
+        # B/L No, e.g. JWFEM24120648
         bl_m = re.search(r'B/L\s*No\.?\s*[:\s]*([A-Z0-9]+)', clean, re.I)
         if bl_m and not bol.blNumber:
             bol.blNumber = bl_m.group(1).strip()
 
-        # BL No (without slash)
         if not bol.blNumber:
             bl_m2 = re.search(r'BL\s*(?:No|Number)\.?\s*[:\s]*([A-Z0-9]+)', clean, re.I)
             if bl_m2:
                 bol.blNumber = bl_m2.group(1).strip()
 
-        # Carrier name: "SHENZHEN JW INTERNATIONAL TRANSPORTATION CO., LTD"
-        # Usually appears right before "BILL OF LADING"
         if "bill of lading" in low:
-            # The carrier name is often the line before
+            # Title line itself carries no field
             continue
 
-        # Lines in header that look like company names (before BILL OF LADING)
+        # Carrier: header line with shipping-company keywords
         if not bol.carrier and len(clean) > 5:
             company_kws = ["transportation", "shipping", "logistics", "maritime",
                           "lines", "carrier", "navigation", "marine", "overseas"]
@@ -618,9 +569,7 @@ def parse_header(block: List[str], bol: BillOfLading):
 
 
 def parse_bol_block_based(raw_text: str) -> BillOfLading:
-    """
-    Main B/L parser: split text into blocks, extract fields from each block.
-    """
+    """Parse B/L text block by block, then fill gaps by scanning all lines."""
     bol = BillOfLading()
 
     lines = clean_lines(raw_text)
@@ -629,7 +578,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
 
     blocks = detect_blocks(lines)
 
-    # Parse each block
     parse_header(blocks["header"], bol)
     parse_shipper(blocks["shipper"], bol)
     parse_consignee(blocks["consignee"], bol)
@@ -638,9 +586,8 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
     parse_cargo(blocks["cargo"], bol)
     parse_freight(blocks["freight"], bol)
 
-    # === Cross-block fallback extraction ===
+    # Cross-block fallbacks for fields still missing
 
-    # B/L Number: scan ALL lines with multiple patterns
     if not bol.blNumber:
         bl_patterns = [
             r'B/L\s*No\.?\s*[:\s]*([A-Z0-9]{5,})',
@@ -659,18 +606,16 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
             if bol.blNumber:
                 break
 
-    # Carrier: scan for company name before "BILL OF LADING"
+    # Carrier: line right before the BILL OF LADING title
     if not bol.carrier:
         for i, line in enumerate(lines):
             if "bill of lading" in line.lower():
-                # Check previous line for carrier name
                 if i > 0:
                     prev = lines[i - 1].strip()
                     if len(prev) > 5 and not prev.startswith("|"):
                         bol.carrier = prev
                 break
 
-    # Delivery agent: scan all lines
     if not bol.deliveryAgent:
         in_delivery = False
         agent_parts = []
@@ -693,9 +638,8 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                     break
                 agent_parts.append(clean)
         if agent_parts:
-            bol.deliveryAgent = ", ".join(agent_parts[:4])  # Limit to 4 lines
+            bol.deliveryAgent = ", ".join(agent_parts[:4])
 
-    # Vessel / Voyage: scan label:value and known patterns
     if not bol.vesselVoyage:
         vessel_patterns = [
             r'(?:Vessel|Ocean\s+Vessel)[/\s]*(?:Voy(?:age)?\.?\s*(?:No\.?)?)?[\s:]+([A-Z][A-Z\s]+\d{3,}[A-Z]*(?:/\s*\d+[A-Z]*)?)',
@@ -714,7 +658,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
             if bol.vesselVoyage:
                 break
 
-    # Port of Loading: scan label:value lines
     if not bol.portOfLoading:
         for line in lines:
             m = re.search(r'Port\s+of\s+Loading[.:\s]+(.+?)(?:\||$)', line, re.I)
@@ -723,13 +666,12 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                 if val and len(val) > 2 and not any(k in val.lower() for k in ["port of discharge", "place of"]):
                     bol.portOfLoading = val
                     break
-            # Also try named ports
+            # Known Chinese loading ports
             port_m = re.search(r'(NANSHA\s+PORT[^|]*|SHANGHAI\s+PORT[^|]*|SHENZHEN\s+PORT[^|]*|QINGDAO\s+PORT[^|]*)', line, re.I)
             if port_m and not bol.portOfLoading:
                 bol.portOfLoading = port_m.group(1).strip().rstrip(",").strip()
                 break
 
-    # Port of Discharge: scan label:value lines
     if not bol.portOfDischarge:
         for line in lines:
             m = re.search(r'Port\s+of\s+Discharge[.:\s]+(.+?)(?:\||$)', line, re.I)
@@ -739,7 +681,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                     bol.portOfDischarge = val
                     break
 
-    # Place of Receipt
     if not bol.placeOfReceipt:
         for line in lines:
             m = re.search(r'Place\s+of\s+Receipt[.:\s]+(.+?)(?:\||$)', line, re.I)
@@ -749,7 +690,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                     bol.placeOfReceipt = val
                     break
 
-    # Place of Delivery
     if not bol.placeOfDelivery:
         for line in lines:
             m = re.search(r'Place\s+of\s+Delivery[.:\s]+(.+?)(?:\||$)', line, re.I)
@@ -759,7 +699,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                     bol.placeOfDelivery = val
                     break
 
-    # Shipped on Board date: scan all lines
     if not bol.shippedOnBoardDate:
         for line in lines:
             low = line.lower()
@@ -768,12 +707,11 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                 if date_m:
                     bol.shippedOnBoardDate = date_m.group(1)
                     break
-        # Also check the next line after "SHIPPED ON BOARD" / "LADEN ON BOARD" for date
+        # DATE label on the same line or a standalone date on the next line
         if not bol.shippedOnBoardDate:
             for i, line in enumerate(lines):
                 low = line.lower()
                 if "shipped on board" in low or "laden on board" in low or "loaded on" in low:
-                    # Check same line
                     date_m = re.search(r'DATE[:\s]*(.+)', line, re.I)
                     if date_m:
                         dval = date_m.group(1).strip()
@@ -781,7 +719,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                         if date_m2:
                             bol.shippedOnBoardDate = date_m2.group(1)
                             break
-                    # Check next line for standalone date
                     if i + 1 < len(lines):
                         nxt = lines[i + 1].strip()
                         date_m3 = re.search(r'^(\d{2}[A-Z]{3}\d{4}|\d{4}/\d{2}/\d{2}|\d{1,2}[\s-]\w{3}[\s-]\d{4})$', nxt)
@@ -789,7 +726,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                             bol.shippedOnBoardDate = date_m3.group(1)
                             break
 
-    # Seal No: scan all lines for seal patterns
     if not bol.sealNo:
         for line in lines:
             seal_m = re.search(r'(?:SEAL|Seal)\s*(?:No\.?\s*)?[:\s]*([A-Z]?\d{5,})', line)
@@ -797,7 +733,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                 bol.sealNo = seal_m.group(1).strip()
                 break
 
-    # Type of Movement: scan all lines for CY-CY, CFS-CFS, FCL/FCL patterns
     if not bol.typeOfMovement:
         for line in lines:
             mov_m = re.search(r'\b(C[YF]S?\s*[-/]\s*C[YF]S?|FCL\s*[-/]\s*FCL|LCL\s*[-/]\s*LCL)\b', line, re.I)
@@ -805,7 +740,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                 bol.typeOfMovement = mov_m.group(1).upper().replace(" ", "")
                 break
 
-    # Trade Term: fallback scan all lines
     if not bol.tradeTerm:
         for line in lines:
             trade_m = re.search(r'\b(FOB|CIF|CFR|C\.?F\.?R|CIP|FCA|EXW|DAP|DDP)\b\s+[A-Z]', line)
@@ -813,7 +747,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                 bol.tradeTerm = trade_m.group(1).upper().replace(".", "")
                 break
 
-    # Issue date: scan all for standalone date patterns if not found
     if not bol.issueDate:
         for line in lines:
             low = line.lower()
@@ -823,7 +756,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                     bol.issueDate = dm.group(1).strip()
                     break
 
-    # Issue place: scan
     if not bol.issuePlace:
         for line in lines:
             m = re.search(r'Place\s+(?:and\s+date\s+)?of\s+Issue[:\s]+(.+?)(?:\||$)', line, re.I)
@@ -835,7 +767,6 @@ def parse_bol_block_based(raw_text: str) -> BillOfLading:
                     bol.issuePlace = parts[0].strip().rstrip(",").strip()
                     break
 
-    # Number of originals
     if not bol.numberOfOriginals:
         for line in lines:
             m = re.search(r'No\.?\s*of\s*(?:Original|original)\s*B.*?L[:\s]*(.+?)(?:\||$)', line, re.I)

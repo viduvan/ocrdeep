@@ -1,0 +1,31 @@
+Đơn vị truyền, nhận và cung cấp giải pháp hóa đơn điện tử: Tổng Công ty Dịch vụ Viễn thông, MST: 0106869738, Điện thoại: 1800.1260
+BKNS
+HÓA ĐƠN GIÁ TRỊ GIA TĂNG
+(KHỞI TẠO TỪ MÁY TÍNH TIỀN)
+(VAT INVOICE)
+Ngày (Date) 27 tháng (month) 02 năm (year) 2026
+Mã CQT: M1-26-QNA8W-66750001104
+Ký hiệu (Serial): 1C26MBK
+Số (Invoice No.): 00001104
+Đơn vị bán hàng (Seller): CÔNG TY CỔ PHẦN GIẢI PHÁP MẠNG BẠCH KIM
+Mã số thuế (Tax code): 0104850587
+Địa chỉ (Address): BT2-VT18, Khu nhà ở Xa La, Phường Hà Đông, Thành phố Hà Nội, Việt Nam
+Điện thoại (Tel.): 02473069169
+Số tài khoản (A/C No.): 838899966666
+Ngân hàng (Bank): Ngân hàng Thương mại Cổ phần Quân Đội - Chi nhánh Thái Thịnh
+Họ tên người mua (Buyer): Phạm Văn Việt                Căn cước công dân (ID Card):
+Tên đơn vị (Company's name):
+Mã số thuế (Tax code):
+Địa chỉ (Address): Thôn Mão Xuyên, Xã Nguyễn Trãi, Tỉnh Hưng Yên, Việt Nam
+Hình thức thanh toán (Payment method): Tiền mặt / Chuyển khoản        Số tài khoản (A/C No.):
+STT (No.) | Tên hàng hóa, dịch vụ (Description) | Đơn vị tính (Unit) | Số lượng (Quantity) | Đơn giá (Unit price) | Thành tiền (Amount) | Thuế suất GTGT (VAT rate) | Tiền thuế GTGT (VAT amount) | Thành tiền sau thuế (Total)
+1 | Dịch vụ lưu trữ dữ liệu máy chủ ảo 1 Tháng | Gói | 1 | 69.000 | 69.000 | 10% | 6.900 | 75.900
+Cộng (Sub total): 69.000 6.900
+Tổng cộng tiền thanh toán (Total payment): 75.900
+Tổng tiền thanh toán bằng chữ (Amount in words): Bảy mươi lăm nghìn chín trăm đồng chẵn./.
+Tổng hợp theo thuế suất | Thành tiền trước thuế GTGT | Tiền thuế GTGT | Tổng tiền thanh toán
+Thuế suất 10% | 69.000 | 6.900 | 75.900
+NGƯỜI MUA HÀNG (Buyer)                     NGƯỜI BÁN HÀNG (Seller)
+(Ký, ghi rõ họ, tên) (Sign, full name)      (Ký, ghi rõ họ tên) (Sign, full name)
+(Cần kiểm tra, đối chiếu khi lập, giao, nhận hóa đơn)
+Tra cứu hóa đơn tại: https://0104850587-tt78.vnpt-invoice.com.vn/        Mã tra cứu: BKNS022696403

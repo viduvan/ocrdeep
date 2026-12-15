@@ -6,11 +6,11 @@ def parse_table_from_text(lines: list[str]) -> List[InvoiceItem]:
     items = []
 
     for line in lines:
-        # Bắt dòng bắt đầu bằng STT
+        # Item rows start with a line number (STT)
         if not re.match(r"^\d+\s+", line):
             continue
 
-        # Tách số ở cuối
+        # Last three numbers are quantity, unit price, amount
         numbers = re.findall(r"\d[\d\.,]*", line)
         if len(numbers) < 3:
             continue

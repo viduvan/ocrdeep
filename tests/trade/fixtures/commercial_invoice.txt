@@ -1,0 +1,31 @@
+COMMERCIAL INVOICE
+① Shipper                                                          ⑧ No & Date of invoice
+HS HYOSUNG QUANG NAM CO., LTD                                      ABHYJTS-2606-01            9/Jun/2026
+LOT D6, TAM THANG INDUSTRIAL ZONE, THANG TRUONG COMMUNE
+DANANG CITY, VIET NAM
+② For Account & Risk of Messrs.                                    ⑩L/C Issuing Bank
+HYOSUNG JAPAN CO., LTD OSAKA BRANCH
+8F, SUN MULLION TOWER, 6-12 MINAMI-HONMACHI 2-CHOME,
+CHUO-KU, OSAKA, 541-0054, JAPAN
+③ Notify Party                                                     ⑪ Remarks :
+Toyotsu Ambika Automotive Safety Components India Pvt. Ltd.
+B-300, INDOSPACE INDUSTRIAL PARK, BADLI PVT.LTD                    The last date of the month of 75 days after B/L date
+BADLI, JHAJJAR, HARYANA, INDIA
+④ Port of Loading           ⑤ Final destination
+DA NANG, VIET NAM           GURUGRAM - GARHI HARSARU ICD
+⑥ Carrier                   ⑦ Sailing on about
+ARAYA BHUM 02624W           16/Jun/2026
+⑫ Marks & Numbers of PKG | ⑬ Description of Goods | ⑭ Quantity/Unit | ⑮ Unit-Price/M | 16. AMOUNT
+ORIGIN VIETNAM                                                     EXW HS HYOSUNG QUANG NAM
+Coated fabric Nylon 470 Dtex 195x 195 SR25- 60412     30,037.50 M     USD4.29/M     USD128,860.88
+Coated fabric Nylon 470 Dtex 195x 195 DBP- 604121      7,478.00 M     USD4.29/M      USD32,080.62
+TOTAL                                                 37,515.50 M                   USD160,941.50
+////////////////////////////////////////////////////////////////////////
+This account receivable and all the merchandise it represents has been assigned to Vietnam Joint Stock Commercial Bank for Industry and Trade (hereinafter referred as Vietinbank) and the payment on muture must solely follow the instruction as below:
+Account number : 111002670768 with Vietinbank – Nhon Trach Branch
+Account holder : HS HYOSUNG QUANG NAM CO., LTD
+Remittance Information (Field 70 of MT103) : FACTORING/ Seller's name/ Invoice Number + Date
+'- Swift Code: ICBVVNVX681
+Vietinbank must be notified immediately of any objections to this invoice or the merchandise thereof.
+Yours faithfully
+YOO KWON YUN

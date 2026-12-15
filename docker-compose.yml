@@ -11,12 +11,12 @@ services:
     shm_size: "8gb"
     environment:
       - HF_HOME=/opt/models
-      - VLLM_LOGGING_LEVEL=DEBUG
+      - VLLM_LOGGING_LEVEL=INFO
       # - HF_HUB_OFFLINE=1
       # Command points to the baked-in model path
       # Note: caching mechanism in vllm/huggingface will find it in HF_HOME
     command: >
-      --model allenai/olmOCR-2-7B-1025-FP8 --trust-remote-code --max-model-len 8192 --dtype auto --gpu-memory-utilization 0.85 --host 0.0.0.0 --port 8000
+      --model allenai/olmOCR-2-7B-1025-FP8 --trust-remote-code --max-model-len 8192 --dtype auto --gpu-memory-utilization 0.85 --host 0.0.0.0 --port 8000 --disable-uvicorn-access-log
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8000/v1/models" ]
       interval: 30s
@@ -51,14 +51,25 @@ services:
       - FPT_API_KEY=${FPT_API_KEY:-}
       - FPT_API_BASE=${FPT_API_BASE:-https://mkp-api.fptcloud.com/v1}
       - FPT_MODEL=${FPT_MODEL:-gemma-4-31B-it}
-      - FPT_TIMEOUT=${FPT_TIMEOUT:-60}
+      - FPT_TIMEOUT=${FPT_TIMEOUT:-90}
+      - FPT_CONNECT_TIMEOUT=${FPT_CONNECT_TIMEOUT:-5}
+      - FPT_MAX_RETRIES=${FPT_MAX_RETRIES:-1}
+      # Client-side guard under the API key plan (Default: 100k TPM, 50 RPM)
+      - FPT_TPM_LIMIT=${FPT_TPM_LIMIT:-90000}
+      - FPT_RPM_LIMIT=${FPT_RPM_LIMIT:-45}
+      # Concurrency: requests to vLLM / to FPT LLM from this API process
+      - OCR_MAX_PARALLEL=${OCR_MAX_PARALLEL:-32}
+      - LLM_MAX_PARALLEL=${LLM_MAX_PARALLEL:-8}
+      # Logging (health-check access lines are filtered out in code)
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - PYTHONUNBUFFERED=1
 
     depends_on:
       vllm:
         condition: service_healthy
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
-      interval: 30s
+      interval: 60s
       timeout: 10s
       retries: 3
     restart: unless-stopped

@@ -1,33 +1,25 @@
 import re
 from typing import List, Dict
 from src.schemas.invoice import Invoice
-from src.schemas.invoice_item import InvoiceItem
 from src.parsers.invoice_table_parser import parse_items_from_table, safe_parse_float
 from src.utils.text_extractors import extract_phone
 
 
-# Vietnamese number words to digits converter
 def vietnamese_words_to_number(text: str) -> float:
-    """
-    Convert Vietnamese number words to numeric value.
-    Example: "Ba trăm bảy mươi triệu bốn trăm bốn mươi nghìn đồng" -> 370440000
-    """
+    """Convert Vietnamese number words to a number, e.g. "Ba trăm bảy mươi triệu ... đồng" -> 370000000."""
     if not text:
         return 0
     
     text = text.lower().strip()
-    # Remove common prefixes/suffixes
     text = re.sub(r'^[\*\s]+', '', text)
     text = text.replace('đồng', '').replace('chẵn', '').replace('.', '').replace(',', '').strip()
     
-    # Number word mappings - digits 0-9
     digits = {
         'không': 0, 'một': 1, 'hai': 2, 'ba': 3, 'bốn': 4, 'năm': 5,
         'sáu': 6, 'bảy': 7, 'tám': 8, 'chín': 9,
         'linh': 0, 'lẻ': 0, 'mốt': 1, 'lăm': 5, 'tư': 4
     }
     
-    # Large multipliers
     large_mult = {
         'nghìn': 1000, 'ngàn': 1000,
         'triệu': 1000000,
@@ -42,7 +34,6 @@ def vietnamese_words_to_number(text: str) -> float:
     while i < len(words):
         word = words[i]
         
-        # Check if it's a digit
         if word in digits:
             digit = digits[word]
             # Look ahead for trăm/mươi/mười
@@ -56,22 +47,18 @@ def vietnamese_words_to_number(text: str) -> float:
                     current_group += digit * 10
                     i += 2
                     continue
-            # Just a unit digit
             current_group += digit
         
         # Handle standalone "mười" (10)
         elif word == 'mười':
             current_group += 10
         
-        # Handle standalone "mươi" after a digit (should not happen normally)
         elif word == 'mươi':
             pass  # Already handled in lookahead
         
-        # Handle "trăm" after a digit (should not happen normally)
         elif word == 'trăm':
             pass  # Already handled in lookahead
         
-        # Handle large multipliers
         elif word in large_mult:
             mult = large_mult[word]
             if current_group == 0:
@@ -81,26 +68,19 @@ def vietnamese_words_to_number(text: str) -> float:
         
         i += 1
     
-    # Add remaining group
     result += current_group
     
     return float(result) if result > 0 else 0
 
 
 def clean_invoice_total_in_word(text: str) -> str:
-    """
-    Clean invoiceTotalInWord by removing garbage text like:
-    - Markdown separators: |||||
-    - Footer text: Người mua hàng, Tra cứu, Phát hành bởi, etc.
-    - URLs and signatures
-    """
+    """Strip markdown separators, footer text, URLs and signatures from invoiceTotalInWord."""
     if not text:
         return ""
     
     # Remove markdown table separators
     text = text.replace('|', ' ')
     
-    # Remove \n and multiple spaces
     text = re.sub(r'\\n', ' ', text)
     text = re.sub(r'\n', ' ', text)
     text = re.sub(r'\s+', ' ', text)
@@ -120,7 +100,6 @@ def clean_invoice_total_in_word(text: str) -> str:
             text = text[:pos]
             text_lower = text.lower()
     
-    # Clean up
     text = text.strip().rstrip('.,:;')
     text = re.sub(r'\s+', ' ', text).strip()
     
@@ -131,20 +110,16 @@ def clean_invoice_total_in_word(text: str) -> str:
 
 
 def number_to_vietnamese_words(number: float) -> str:
-    """
-    Convert numeric value to Vietnamese number words.
-    Example: 370440000 -> "Ba trăm bảy mươi triệu bốn trăm bốn mươi nghìn đồng"
-    """
+    """Convert a number to Vietnamese words, e.g. 370440000 -> "Ba trăm bảy mươi triệu bốn trăm bốn mươi nghìn đồng"."""
     if not number or number <= 0:
         return ""
     
     number = int(number)
     
-    # Guard: số quá lớn (> 999 tỷ) → likely misparse, skip
+    # Values above 999 billion are likely misparses
     if number > 999_999_999_999:
         return ""
     
-    # Digit words
     digits = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín']
     
     def convert_group(n: int) -> str:
@@ -216,7 +191,6 @@ def number_to_vietnamese_words(number: float) -> str:
     
     result = " ".join(parts).strip()
     
-    # Capitalize first letter
     if result:
         result = result[0].upper() + result[1:]
         result += " đồng"
@@ -225,10 +199,7 @@ def number_to_vietnamese_words(number: float) -> str:
 
 
 def number_to_english_words(number: float) -> str:
-    """
-    Convert numeric value to English number words.
-    Example: 1234.56 -> "One thousand two hundred thirty-four and fifty-six cents"
-    """
+    """Convert a number to English words, e.g. 1234.56 -> "One thousand two hundred thirty-four and fifty-six cents"."""
     if not number or number <= 0:
         return ""
 
@@ -253,7 +224,6 @@ def number_to_english_words(number: float) -> str:
                     return convert_to_words(n // 1000**i) + " " + unit + ((" , " + convert_to_words(n % 1000**i)) if n % 1000**i != 0 and i > 0 else ((" " + convert_to_words(n % 1000**i)) if n % 1000**i != 0 else ""))
             return str(n) # Fallback for extremely large numbers
 
-    # Handle large numbers safely
     if number > 999_999_999_999_999:
         return ""
 
@@ -277,10 +247,7 @@ def number_to_english_words(number: float) -> str:
 
 
 def english_words_to_number(text: str) -> float:
-    """
-    Convert English number words to numeric value.
-    Example: "twenty five thousand six hundred thirty four and cents twenty eight" -> 25634.28
-    """
+    """Convert English number words (with optional cents) to a number."""
     if not text:
         return 0.0
     
@@ -292,7 +259,6 @@ def english_words_to_number(text: str) -> float:
                 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90}
     scales = {'hundred': 100, 'thousand': 1000, 'million': 1_000_000, 'billion': 1_000_000_000}
     
-    # Clean and normalize
     text = text.lower().strip()
     # Remove currency prefixes
     text = re.sub(r'^(?:us\s+)?(?:dollars?|vnd|eur|gbp|usd)\s*', '', text, flags=re.I).strip()
@@ -300,11 +266,11 @@ def english_words_to_number(text: str) -> float:
     # Split on "and cents" or "point" for decimal
     int_text = text
     dec_val = 0
-    # Pattern A: "cents twenty six" (cents before number words)
+    # A: "cents twenty six" (cents before number words)
     m_cents = re.search(r'\b(?:and\s+)?cents?\s+(.+?)(?:\s+only)?$', text, re.I)
-    # Pattern B: Split on currency word + "and" (e.g., "five euros and twenty cents")
+    # B: currency word + "and" (e.g. "five euros and twenty cents")
     m_currency_split = re.search(r'\b(?:dollars?|euros?|pounds?)\s+and\s+', text, re.I)
-    # Pattern C: "and twenty six cents" (number words before cents) — only match last 1-3 words before "cents"
+    # C: number words before "cents" (last 1-3 words only)
     m_cents2 = re.search(r'\b(?:and\s+)?((?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s*){1,3})\s+cents?(?:\s+only)?$', text, re.I)
     # Priority: currency split > cents-before-words > words-before-cents
     if m_currency_split:
@@ -372,7 +338,7 @@ def _parse_word_group(text: str, ones: dict, tens_map: dict, scales: dict) -> in
 SELLER_LABEL_KEYS = {
     "sellerName": ["tên đơn vị bán", "đơn vị bán", "đơn vị bán hàng", "comname", "dơn vị bán hàng",
                    "bên a (bên bán)", "bên bán", "bên a",
-                   "người bán",  # Case 171: "Người bán: Tan TinCay Partners"
+                   "người bán",
                    # EN Commercial Invoice labels
                    "the seller", "shipper", "beneficiary", "exporter",
                    "sender", "sender name", "sender/exporter", "vendor/exporter",
@@ -425,18 +391,15 @@ BUYER_LABEL_KEYS = {
 }
 
 
-
 def clean_lines(raw_text: str) -> List[str]:
     lines = []
     
-    # Xử lý escape sequences từ OCR output
-    # Replace escaped \\n with actual newlines
+    # Unescape literal \\n from OCR output
     text = raw_text.replace('\\n', '\n')
     
     # Remove OCR metadata tags: <|ref|>...<|/ref|><|det|>...<|/det|>
     text = re.sub(r'<\|ref\|>.*?<\|/ref\|><\|det\|>.*?<\|/det\|>', '', text)
     
-    # Remove remaining OCR tags
     text = re.sub(r'<\|[^>]+\|>', '', text)
     
     # Remove markdown bold markers **text**
@@ -445,7 +408,7 @@ def clean_lines(raw_text: str) -> List[str]:
     # Remove markdown italic markers *text* (single asterisk)
     text = re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'\1', text)
     
-    # Remove markdown headers ## 
+    # Remove markdown headers ##
     text = re.sub(r'^#+\s*', '', text, flags=re.MULTILINE)
     
     for line in text.splitlines():
@@ -453,7 +416,7 @@ def clean_lines(raw_text: str) -> List[str]:
         if not line:
             continue
 
-        # bỏ markdown/table separator
+        # Skip markdown/table separators
         if re.fullmatch(r"\|[-\s|]+\|", line):
             continue
         
@@ -461,8 +424,7 @@ def clean_lines(raw_text: str) -> List[str]:
         if line in ['"', "'"]:
             continue
 
-        # Strip leading/trailing quote characters (OCR artifact from text wrapped in quotes)
-        # Only strip if the quote is NOT matched (i.e., orphan quote at start or end)
+        # Strip unmatched leading/trailing quotes (OCR artifact)
         if line.startswith('"') and not line.endswith('"'):
             line = line[1:].strip()
         elif line.endswith('"') and not line.startswith('"'):
@@ -484,17 +446,17 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         "signature": [],
     }
     
-    # Filter out ZOOM TEXT section — it duplicates data and causes double items
+    # Skip ZOOM TEXT section: it duplicates data and causes double items
     filtered_lines = []
     for line in lines:
         if '--- ZOOM TEXT ---' in line or '---ZOOM TEXT---' in line:
-            break  # Stop processing at ZOOM TEXT marker
+            break
         if '--- ZOOM RIGHT ---' in line or '---ZOOM RIGHT---' in line:
-            break  # Stop processing at ZOOM RIGHT marker (Case 171)
+            break
         filtered_lines.append(line)
     lines = filtered_lines
     
-    # Filter out subsequent pages — they typically contain certificates, not invoice data
+    # Ignore subsequent pages (usually certificates, not invoice data)
     page1_lines = []
     for line in lines:
         if re.search(r'^---\s*PAGE\s+[2-9]\d*\s*---', line.strip(), re.I):
@@ -503,7 +465,6 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
     lines = page1_lines
 
     current = "seller"
-    seen_header = False
     seen_table = False
     seen_buyer = False  # Track if we've entered buyer section
     seen_seller_after_buyer = False  # Track if seller appeared after buyer
@@ -511,12 +472,8 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
     for line in lines:
         l = line.lower().strip()
 
-        # ===== HEADER (CHỈ KHI GẶP HÓA ĐƠN hoặc PHIẾU) =====
-        # Note: Title may be split across lines like "# HÓA ĐƠN\nGIÁ TRỊ GIA TĂNG"
-        # GUARD: Do NOT reclassify pipe-table rows as header when already in table mode
-        # (e.g. product name "Kỳ hóa đơn" contains "hóa đơn" but is a data row)
-        # GUARD: Do NOT reclassify buyer/seller label:value lines where "hóa đơn" appears
-        # in the VALUE part (e.g. "Tên đơn vị: Công ty TNHH Hóa Đơn Điện Tử")
+        # Header: only on HÓA ĐƠN/PHIẾU titles (which may span lines)
+        # Don't reclassify table rows or label:value lines whose value merely contains "hóa đơn"
         _is_label_value_line = current in ("buyer", "seller") and ":" in l
         _header_kw_in_value_only = False
         if _is_label_value_line:
@@ -527,41 +484,38 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
             if _kw_in_full and not _kw_in_label:
                 _header_kw_in_value_only = True
         if current != "table" and not (seen_table and l.startswith("|")) and not _header_kw_in_value_only and (any(k in l for k in [
-            "hóa đơn",                  # Added: partial match for multi-line titles
-            "hòa đơn",                  # Case 171: OCR misspelling with grave accent
-            "phiếu xuất kho",            # Added: Internal transfer slips
-            "phiếu nhập kho",            # Added: Internal receipt slips
-            "phiếu bán hàng",             # Added: Sales slips
-            "biên bản hủy",               # Added: Invoice cancellation documents
-            "biên bản",                   # Added: General documents
+            "hóa đơn",
+            "hòa đơn",                  # OCR misspelling with grave accent
+            "phiếu xuất kho",            # Internal transfer slips
+            "phiếu nhập kho",            # Internal receipt slips
+            "phiếu bán hàng",             # Sales slips
+            "biên bản hủy",               # Invoice cancellation documents
+            "biên bản",                   # General documents
             "vat invoice",
-            "commercial invoice",         # EN: COMMERCIAL INVOICE
-            "proforma invoice",           # EN: PROFORMA INVOICE
-            "pro forma invoice",          # EN: PRO FORMA INVOICE
-            "tax invoice",                # EN: TAX INVOICE
+            "commercial invoice",
+            "proforma invoice",
+            "pro forma invoice",
+            "tax invoice",
             "kí hiệu",
             "ký hiệu",
             "mẫu số",
             "invoice no",
-            "inv. no",                    # EN: INV. NO.
-            "invoice number",             # EN: Invoice Number
-            "invoice #",                  # EN: Invoice #
+            "inv. no",
+            "invoice number",
+            "invoice #",
             "serial no",
-            "s/c no",                     # Added for Case 4
-            "inv. date",                  # Added for Case 4
+            "s/c no",
+            "inv. date",
         ]) or (
             # Standalone "## INVOICE" heading (markdown format, no prefix like COMMERCIAL/TAX)
             l.lstrip('#').strip() == 'invoice'
         )):
             current = "header"
-            seen_header = True
 
-        # ===== SELLER (sau header - format header-first) =====
-        # Khi thấy "đơn vị bán hàng" sau header, chuyển về seller block
-        # HOẶC nếu đang ở Header mà thấy MST/Địa chỉ/SĐT (dấu hiệu seller info) thì chuyển sang Seller
-        # Support English: "THE Seller:", "SHIPPER" and Vietnamese: "BÊN A (Bên bán)"
+        # Seller (header-first layout)
+        # Also switch from header to seller when MST/address/phone appears
         elif any(k in l for k in ["đơn vị bán hàng", "seller:", "seller :", "the seller:", "bên a (bên bán)", "bên bán)", "bên a:",
-                                    "người bán:",  # Case 171: "Người bán: Tan TinCay Partners"
+                                    "người bán:",
                                     "shipper", "寄货人",
                                     # EN Commercial Invoice seller section labels
                                     "exporter:", "exporter details", "sender/exporter",
@@ -573,33 +527,31 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
             if seen_buyer:
                 seen_seller_after_buyer = True
 
-        # ===== BUYER (KHÔNG CẦN SEEN_HEADER) =====
-        # Chuyển sang buyer khi gặp keywords chỉ người mua
-        # Support English: "THE Buyer:", "CONSIGNEE" and Vietnamese: "Người mua (Buyer):", "Khách hàng:", "BÊN B (Bên mua)"
+        # Buyer
         elif any(k in l for k in [
-            "khách hàng",           # Added: Vietnamese for "Customer"
-            "đơn vị mua hàng",     # Case 179: "Đơn vị mua hàng:" format
-            "đơn vị mua",          # Case 179: Partial match for buyer unit
+            "khách hàng",
+            "đơn vị mua hàng",
+            "đơn vị mua",
             "họ tên người mua",
-            "tên người mua",       # Added: "Tên người mua:"
+            "tên người mua",
             "người mua hàng",
-            "người mua:",          # Case 171: exact match with colon to avoid matching "người mua hàng"
+            "người mua:",          # Exact match with colon to avoid matching "người mua hàng"
             "người mua",
             "buyer:",
             "buyer :",
             "the buyer:",
             "customer's name",
             "customer:",
-            "bill to",              # Added: English "Bill to:" pattern
+            "bill to",
             # Customs/shipping invoice TO: section
             "to :", "to:",
-            "nhập tại kho",        # Added: For internal transfer slips
-            "bên b (bên mua)",     # Added: For BIÊN BẢN HỦY HÓA ĐƠN
-            "bên mua)",            # Added: Partial match
-            "bên b:",              # Added: For BIÊN BẢN
-            "consignee",           # EN: CONSIGNEE = Buyer
-            "consigned to",        # EN: Consigned to = Buyer
-            "收货人",               # CN: 收货人 = Consignee
+            "nhập tại kho",
+            "bên b (bên mua)",
+            "bên mua)",
+            "bên b:",
+            "consignee",
+            "consigned to",
+            "收货人",               # 收货人 = Consignee
             # EN Commercial Invoice buyer section labels
             "sold to",
             "ship to",
@@ -612,14 +564,13 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
             "customer's details",
             "applicant:",
             "the applicant",
-            "for account and risk",       # L/C: "For account and risk of Messrs:"
+            "for account and risk",
             "messrs:",
         ]):
             current = "buyer"
             seen_buyer = True
 
-        # ===== TOTAL (High Priority) =====
-        # Check this BEFORE Table block to ensure summary rows with pipes (e.g. |Tổng tiền:|) switch to Total
+        # Total: checked before table so pipe summary rows (e.g. |Tổng tiền:|) switch to total
         elif seen_table and (
             any(k in l for k in [
                 "tông cộng", "tổng tiền", "số tiền viết bằng chữ", "cộng tiền hàng", "total amount", "khách hàng đã thanh toán", "thuế suất",
@@ -628,10 +579,9 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
         ):
             current = "total"
             
-        # ===== TABLE (Identify by HTML or Markdown) =====
+        # Table (HTML or Markdown)
         elif "<table>" in l or l.startswith("|"):
-            # Only switch to table if we are NOT already in total/signature
-            # AND not in buyer/seller mode (pipe-table rows continuing seller/buyer content)
+            # Switch to table only outside total/signature and buyer/seller blocks
             if current not in ["total", "signature"]:
                 if current in ["buyer", "seller"]:
                     # Stay in buyer/seller mode for pipe-table continuation
@@ -644,10 +594,8 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
                     if _has_table_header_kw:
                         current = "table"
                         seen_table = True
-                    # else: stay in current buyer/seller mode
                 else:
-                    # Before defaulting to table, check if this pipe row contains
-                    # seller/buyer keywords (e.g. L/C-style numbered-label tables)
+                    # Pipe rows with seller/buyer keywords (e.g. L/C numbered-label tables) are not item rows
                     _pipe_seller_kws = ["beneficiary", "exporter", "seller", "shipper",
                                         "người bán", "đơn vị bán"]
                     _pipe_buyer_kws = ["applicant", "importer", "buyer", "consignee",
@@ -661,7 +609,7 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
                         current = "table"
                         seen_table = True
 
-        # ===== SIGNATURE (CHỈ CUỐI) =====
+        # Signature (footer only)
         elif seen_table and any(k in l for k in [
             "signature valid",
             "ký bởi",
@@ -681,8 +629,7 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
                                                             "phone", "tel:", "fax:", "email"])) \
               and not seen_buyer:
             current = "seller"
-            # Retroactively move preceding header lines (company name, address) to seller
-            # Move lines back to the last '---' separator or header keyword
+            # Move preceding header lines (company name, address) back to the last '---' or header keyword into seller
             header_block = blocks.get("header", [])
             move_lines = []
             for j in range(len(header_block) - 1, -1, -1):
@@ -692,40 +639,34 @@ def detect_blocks(lines: List[str]) -> Dict[str, List[str]]:
                 move_lines.insert(0, header_block.pop(j))
             blocks["seller"].extend(move_lines)
 
-        # ===== STAY IN BUYER BLOCK if we've seen buyer marker =====
-        # Các dòng sau "Họ tên người mua" thuộc buyer block
+        # Stay in buyer block once a buyer marker was seen
         elif seen_buyer and current == "seller" and not seen_seller_after_buyer:
             current = "buyer"
 
         blocks[current].append(line)
         
-
     return blocks
 
 
 def extract_email(text: str) -> str:
-    """Extract email from text"""
+    """Extract the first email address from text."""
     m = re.search(r'[\w\.-]+@[\w\.-]+\.\w+', text)
     return m.group(0) if m else None
 
 
 def parse_serial_form_no(value: str) -> tuple:
-    """
-    Tách Serial Number: "1C25THO" → (invoiceSerial="1", invoiceFormNo="C25THO")
-    Pattern: số đầu + phần còn lại (bắt đầu bằng chữ)
-    """
+    """Split a serial like "1C25THO" into (invoiceSerial="1", invoiceFormNo="C25THO")."""
     if not value:
         return None, None
     
     value = value.strip()
     
-    # Pattern: số đầu + chữ cái + phần còn lại
-    # Ví dụ: 1C25THO, 1C25TTD, 1K25MDT
+    # Leading digit + letter + rest, e.g. 1C25THO, 1K25MDT
     m = re.match(r'^(\d+)([A-Za-z].*)$', value)
     if m:
         return m.group(1), m.group(2)
     
-    # Fallback: trả về nguyên giá trị cho invoiceSerial
+    # Fallback: whole value as invoiceSerial
     return value, None
 
 
@@ -737,11 +678,7 @@ def parse_header(block: List[str], invoice: Invoice):
         up = line.upper()
         low = line.lower()
 
-        # Tên hóa đơn - chỉ lấy dòng chính
-        # Note: Title may be split like "# HÓA ĐƠN" then "GIÁ TRỊ GIA TĂNG"
-        # Tên hóa đơn - chỉ lấy dòng chính
-        # Note: Title may be split like "# HÓA ĐƠN" then "GIÁ TRỊ GIA TĂNG"
-        # FIX: Allow lines containing "GIÁ TRỊ" to be appended even if they don't have "HÓA ĐƠN"
+        # Invoice title (main line only; may be split like "# HÓA ĐƠN" / "GIÁ TRỊ GIA TĂNG")
         # Match invoice types: HÓA ĐƠN, PHIẾU XUẤT KHO, VAT INVOICE, etc.
         invoice_type_keywords = ["HÓA ĐƠN", "VAT INVOICE", "PHIẾU XUẤT KHO", "PHIẾU NHẬP KHO", "PHIẾU BÁN HÀNG",
                                  "COMMERCIAL INVOICE", "PROFORMA INVOICE", "TAX INVOICE"]
@@ -752,9 +689,7 @@ def parse_header(block: List[str], invoice: Invoice):
                        "cần kiểm tra", "giao nhận", "thay thế", "mã nhận",
                        "trang trả cứu", "bản thể hiện"]
         _is_footer = any(fk in low for fk in _footer_kws)
-        # Case 173: Reject ID-label lines that happen to contain invoice keywords
-        # e.g. "Số hóa đơn (Invoice No.): 0000001" — "hóa đơn" is in the label but it's an ID label
-        # e.g. "Đơn vị cung cấp dịch vụ Hóa đơn điện tử: ..." — company name context
+        # Reject ID-label lines containing invoice keywords (e.g. "Số hóa đơn (Invoice No.)") and e-invoice provider names
         _is_id_or_meta_label = False
         if is_invoice_title and ":" in line:
             _label_part = line.split(":", 1)[0].lower()
@@ -770,7 +705,6 @@ def parse_header(block: List[str], invoice: Invoice):
                 _is_id_or_meta_label = True
         
         if (is_invoice_title or is_continuation) and "thay thế" not in low and not _is_footer and not _is_id_or_meta_label:
-            # Clean markdown header markers
             name = line.strip().lstrip("# ").strip()
             # For "COMMERCIAL INVOICE - No20250321003", strip the No... part for invoiceName
             name_clean = re.sub(r'\s*[-–—]\s*No\.?\s*[A-Z0-9]+$', '', name, flags=re.I).strip()
@@ -820,9 +754,7 @@ def parse_header(block: List[str], invoice: Invoice):
                     and not _is_non_invoice_prefix):
                 invoice.invoiceID = val_clean
 
-        # Date: Ngày 18 tháng 12 năm 2025
-        # Date: Ngày (date) 20 tháng (month) 10 năm (year) 2025
-        # Date: Ngày 23...tháng...03...năm 20...21... (handwritten with dots)
+        # Date: "Ngày 18 tháng 12 năm 2025", with optional (date)/(month)/(year) and handwritten dots
         m = re.search(r"Ngày.*?(\d{1,2}).*?tháng.*?(\d{1,2}).*?năm.*?(\d{2,4})[\.\.\s]*(\d{0,2})", line, re.I)
         if m and not invoice.invoiceDate:
             year = m.group(3) + (m.group(4) or '')
@@ -872,11 +804,8 @@ def parse_header(block: List[str], invoice: Invoice):
                 if month_abbr in months_full:
                     invoice.invoiceDate = f"{m.group(1).zfill(2)}/{months_full[month_abbr]}/{m.group(3)}"
 
-
-        # Form No (mẫu số) - ít dùng trong hóa đơn điện tử mới
-        # Skip lines containing "hóa đơn bị hủy" - these reference cancelled invoices
-        # Skip lines containing "điều chỉnh" - these reference the original invoice, not the current one
-        # Skip lines containing "thay thế" - Case 174: "Thay thế cho hóa đơn Mẫu số: 1, ..." is a replacement reference
+        # Form No (mẫu số); rarely present on e-invoices
+        # Skip lines referencing other invoices (cancelled, adjusted, replaced)
         if ("mẫu số" in low and "hóa đơn bị hủy" not in low 
                 and "hoá đơn bị huỷ" not in low and "điều chỉnh" not in low
                 and "thay thế" not in low):
@@ -884,20 +813,16 @@ def parse_header(block: List[str], invoice: Invoice):
             if m:
                 invoice.invoiceFormNo = m.group(1)
 
-        # Serial - ĐÂY LÀ TRƯỜNG QUAN TRỌNG
-        # Pattern: Ký hiệu (Serial No): 1C25TTD, Kí hiệu(Serial): 1C25THO
-        # Pattern variations: "Ký hiệu: 1C24THO", "Ký hiệu 1C24THO", "Ký hiệu:1C24THO"
-        # BỎ QUA dòng "Thay thế cho Hóa đơn...", "Hóa đơn bị hủy", "Điều chỉnh" vì đây không phải serial chính
+        # Serial (key field), e.g. "Ký hiệu (Serial No): 1C25TTD", "Ký hiệu:1C24THO"
+        # Skip replacement/cancellation/adjustment references: not the main serial
         if (("ký hiệu" in low or "kí hiệu" in low or "serial" in low) and 
             not serial_parsed and 
             "hóa đơn bị hủy" not in low and "hoá đơn bị huỷ" not in low
             and "điều chỉnh" not in low):
-            # Skip các dòng thay thế
             if "thay thế" in low:
                 continue
             
-            # Tìm pattern: Ký hiệu (Serial No)[: ]+ VALUE
-            # \s*[:\s]+ means match colon or spaces acting as separator
+            # [:\s]+ accepts a colon or spaces as separator
             m = re.search(r"(?:ký hiệu|kí hiệu|serial)[^:\d]*[:\s]+([A-Z0-9/\-]+)", line, re.I)
             if m:
                 serial_value = m.group(1).strip()
@@ -910,9 +835,7 @@ def parse_header(block: List[str], invoice: Invoice):
                     serial_parsed = True
 
         if not invoice.invoiceID:
-            # Pattern: Số (No.): 1004 or Số: 3
-            # Allow "Số", "So", "NO", "No."
-            # EXCLUDE: STT (No.), table headers, "Mẫu số"
+            # Invoice number "Số (No.): 1004" / "So" / "NO", excluding STT, table headers and "Mẫu số"
             clean_line = line.strip()
             is_table_header = "stt" in low or "|" in line or "mẫu số" in low or "mẫu" in low
             if re.match(r'^(?:Số|So|No\.?)\b', clean_line, re.I) and "tài khoản" not in low and "tiền" not in low and not is_table_header:
@@ -933,7 +856,7 @@ def parse_header(block: List[str], invoice: Invoice):
                 if not _is_instruction:
                     m = re.search(r"(?<!PROFORMA )(?:Invoice\s*No\.?|Invoice\s*Number)[:\s]*\*{0,2}\s*([A-Za-z0-9][\w\-/]*)\*{0,2}", line, re.I)
                     if m and len(m.group(1)) >= 2:
-                        # Reject common header label words (Case 72: "INVOICE NO.    DATE")
+                        # Reject header label words (e.g. "INVOICE NO.    DATE")
                         _id_label_reject = {'date', 'terms', 'contract', 'amount', 'total', 'description',
                                             'quantity', 'payment', 'currency', 'remarks', 'notes'}
                         if m.group(1).lower() not in _id_label_reject:
@@ -948,8 +871,7 @@ def parse_header(block: List[str], invoice: Invoice):
             if val_clean and re.match(r'^[A-Za-z0-9][\w\-/]+$', val_clean) and len(val_clean) >= 3:
                 invoice.invoiceID = val_clean
                 invoice._pending_invoice_id = False
-        # Fallback Seller Name in Header (for plain text header-first layouts)
-        # e.g. "CÔNG TY CỔ PHẦN VẬT LIỆU..." appearing in header block
+        # Fallback seller name for plain-text header-first layouts
         if not invoice.sellerName and "CÔNG TY" in up:
              # Exclude signature-related text and buyer/invoice title
              signature_exclude = ["ký bởi", "được ký", "signature", "người mua", "buyer"]
@@ -970,7 +892,7 @@ def parse_seller(lines: List[str], invoice: Invoice):
         low = clean.lower()
         matched = False
         
-        # ===== ĐẶC BIỆT: Dòng đầu tiên có thể là tên công ty (không có label) =====
+        # First line may be an unlabeled company name
         if not first_line_checked:
             first_line_checked = True
             is_keyword = any(k in low for k in ["hóa đơn", "phiếu", "mẫu số", "ký hiệu", "liên", "date", "ngày", "số:", "no:",
@@ -997,7 +919,7 @@ def parse_seller(lines: List[str], invoice: Invoice):
                     pending_field = "sellerAddress"
                     continue
 
-        # ===== EMAIL (có thể xuất hiện trên cùng dòng với phone) =====
+        # Email (may share a line with phone)
         email = extract_email(clean)
         if email and not invoice.sellerEmail:
             invoice.sellerEmail = email
@@ -1007,21 +929,19 @@ def parse_seller(lines: List[str], invoice: Invoice):
                 # Clear pending_field when we match a new labeled field
                 pending_field = None
 
-
-                # ===== PHONE =====
+                # Phone
                 if field == "sellerPhoneNumber":
-                    # Fix: If Email is on the same line, split it out before extracting phone
+                    # Split out an email on the same line before extracting phone
                     temp_clean = clean
                     if "Email" in clean:
                          temp_clean = clean.split("Email")[0]
                     elif "Website" in clean:
                          temp_clean = clean.split("Website")[0]
                     
-                    # FIX: Extract phone AFTER the label keyword to avoid MST confusion
-                    # First try: "Phone number: +33-6-56-78-90-67" or "Phone number: 0935868885"
+                    # Extract phone after the label keyword to avoid picking up the MST
+                    # Try international format first, e.g. "Phone number: +33-6-56-78-90-67"
                     if ":" in temp_clean:
                         phone_val_raw = temp_clean.split(":", 1)[-1].strip().lstrip("- ")
-                        # Match international format: +XX-X-XX-XX-XX-XX or +XX (X) XXXX-XXXX
                         if re.match(r'\+?[\d\s\-\(\)\.]{7,}$', phone_val_raw):
                             phone_clean = phone_val_raw.strip()
                             if len(re.sub(r'[^\d]', '', phone_clean)) >= 7:
@@ -1054,25 +974,24 @@ def parse_seller(lines: List[str], invoice: Invoice):
                         if phone and phone != invoice.sellerTaxCode:
                             invoice.sellerPhoneNumber = phone
                     
-                    # If nothing was extracted and line has no colon (standalone label "Phone"),
-                    # set pending_field so the next line is treated as the phone value
+                    # Standalone "Phone" label: the value is on the next line
                     if not invoice.sellerPhoneNumber and ":" not in clean:
                         pending_field = "sellerPhoneNumber"
                     
                     matched = True
-                    # Continue to next field key, do NOT fall through to NORMAL FIELD
+                    # Don't fall through to the normal field handler
                     continue
 
-                # ===== EMAIL =====
+                # Email
                 if field == "sellerEmail":
                     email = extract_email(clean)
                     if email and not invoice.sellerEmail:
                         invoice.sellerEmail = email
                     matched = True
-                    # Continue to next field key, do NOT fall through to NORMAL FIELD
+                    # Don't fall through to the normal field handler
                     continue
 
-                # ===== TAX CODE =====
+                # Tax code
                 if field == "sellerTaxCode":
                     m = re.search(r"(\d{10,14}(-\d+)?)", clean)
                     if m:
@@ -1081,21 +1000,18 @@ def parse_seller(lines: List[str], invoice: Invoice):
                     if m:
                         invoice.sellerTaxCode = m.group(1)
                     matched = True
-                    # Tax Code usually distinct, but safer to allow continuation just in case
                     continue
 
-                # ===== BANK ACCOUNT =====
+                # Bank account
                 if field == "sellerBankAccountNumber":
-                    # Pattern: Số tài khoản: 1011000633804 Ngân hàng: ABC
-                    # Pattern: Số tài khoản (AC No): 19134220914019 Tại Ngân hàng Techcombank
-                    # Pattern: Số tài khoản: 031-01-01-048-3872 - Ngân hàng MSB
+                    # e.g. "Số tài khoản (AC No): 19134220914019 Tại Ngân hàng Techcombank"
                     
-                    # Tìm số tài khoản (Updated to ignore (text) before colon)
+                    # Account number (ignores parenthesised text before the colon)
                     m_acc = re.search(r"(?:số tài khoản|stk|ac no)(?:\s*\(.*?\))?[:\s]*([0-9\.\-]+)", clean, re.I)
                     if m_acc:
                         invoice.sellerBankAccountNumber = m_acc.group(1).replace(".", "")
                     
-                    # Tìm tên ngân hàng (Updated to catch "Tại:" and full string)
+                    # Bank name (also after "Tại:")
                     # Use \b to avoid matching "BankNo" as "Bank"
                     m_bank = re.search(r"(?:ngân hàng|tại ngân hàng|\bbank\b(?!no)|\btại\b|\bat\b)[:\s]*([^\n]+)", clean, re.I)
                     if m_bank and not invoice.sellerBank:
@@ -1107,15 +1023,11 @@ def parse_seller(lines: List[str], invoice: Invoice):
                     
                     matched = True
                     matched = True
-                    # Continue to next field key
                     continue
                     
-                # ===== SELLER NAME - Special handling for BÊN A pattern =====
+                # Seller name: "BÊN A (Bên bán): CÔNG TY ..." takes the text after the last colon
                 if field == "sellerName":
-                    # Pattern: "BÊN A (Bên bán): CÔNG TY CỔ PHẦN VẬT LIỆU HOME"
-                    # Need to extract the company name after the last colon
                     if "bên a" in low or "bên bán" in low:
-                        # Find position after last colon
                         colon_idx = clean.rfind(":")
                         if colon_idx != -1:
                             value = clean[colon_idx + 1:].strip()
@@ -1151,7 +1063,7 @@ def parse_seller(lines: List[str], invoice: Invoice):
                     matched = True
                     break
 
-                # ===== NORMAL FIELD =====
+                # Normal labeled field
                 if ":" in clean:
                     value = clean.split(":", 1)[-1].strip()
                     if clean.startswith("|"):
@@ -1173,15 +1085,14 @@ def parse_seller(lines: List[str], invoice: Invoice):
                     else:
                         pending_field = field
                 else:
-                    # No colon: this is a standalone label (e.g. "Address" on its own line)
-                    # The value will be on the next line
+                    # Standalone label without colon: the value is on the next line
                     pending_field = field
 
                 matched = True
                 break
 
-        # ===== CONTINUATION LINE =====
-        # Skip markdown separator lines (---) — they are not content
+        # Continuation line
+        # Skip markdown separator lines (---)
         if not matched and pending_field and clean and re.fullmatch(r'-{2,}', clean.strip()):
             continue
         if not matched and pending_field and clean:
@@ -1198,7 +1109,7 @@ def parse_seller(lines: List[str], invoice: Invoice):
                             continue
                         new_field = f2
                         break
-                pending_field = new_field  # Set new pending, or None if no match
+                pending_field = new_field
                 matched = True
             else:
                 _clean_val = clean
@@ -1206,7 +1117,7 @@ def parse_seller(lines: List[str], invoice: Invoice):
                     _cells = [c.strip() for c in clean.split("|") if c.strip()]
                     if _cells:
                         _clean_val = _cells[0]
-                # If we are expecting address but sellerName is not set, and this first line looks like a company name
+                # Pending address but no sellerName yet: a company-like first line is the name
                 if pending_field == "sellerAddress" and not invoice.sellerName:
                     if any(k in _clean_val.lower() for k in ["ltd", "co.", "co, l", "company", "corporation", "corp", "jsc", "gmbh", "limited", "công ty", "doanh nghiệp", "tnhh", "cổ phần"]):
                         invoice.sellerName = _clean_val
@@ -1216,7 +1127,6 @@ def parse_seller(lines: List[str], invoice: Invoice):
                 _is_email_phone = ('@' in clean or 'email' in low or '.com' in low or '.org' in low
                                    or re.match(r'^[\[\(]?\s*(?:sender|client)?\.?email', low))
                 if _is_email_phone and 'Address' in pending_field:
-                    # Set as sellerEmail instead of appending to address
                     if not invoice.sellerEmail and '@' in clean:
                         invoice.sellerEmail = clean
                     pending_field = None
@@ -1249,23 +1159,19 @@ def parse_seller(lines: List[str], invoice: Invoice):
                     pending_field = None
                 matched = True
 
-        # ===== IGNORE FOOTER GARBAGE IN OPPORTUNISTIC FILLING (Context: unlabeled lines) ===== 
-        # Skip lines that look like software signatures, lookup instructions, OR digital signatures
+        # Skip footer garbage (software signatures, lookup instructions, digital signatures)
         signature_footer_keywords = [
             "phát hành bởi", "tra cứu", "website", "giải pháp", 
             "vnpt", "viettel", "misa", "invoice display", "bản thể hiện",
-            "được ký", "ký bởi", "signature valid", "trang 1/1"  # Signature exclusions
+            "được ký", "ký bởi", "signature valid", "trang 1/1"
         ]
         if any(k in low for k in signature_footer_keywords):
              continue
 
-        # ===== UNLABELED VALUES (for form-based format like Sample 6) =====
-        # Detect standalone values without labels
+        # Unlabeled values (form-based layouts)
         if not matched and ":" not in clean:
             # Company name without label
-            # Must be CAREFUL not to pick up garbage lines
             if "công ty" in low or "doanh nghiệp" in low or "chi nhánh" in low:
-                 # Additional check: unlikely to be a software provider line due to previous checks
                  if not invoice.sellerName:
                      invoice.sellerName = clean
             # Tax code without label (10-14 digits)
@@ -1275,17 +1181,15 @@ def parse_seller(lines: List[str], invoice: Invoice):
             elif re.fullmatch(r"0\d{9,10}", clean) and not invoice.sellerPhoneNumber:
                 invoice.sellerPhoneNumber = clean
             # Bank account without label (long number with possible separators)
-            # EXCLUDE international phone numbers like 86-18929233070 (country_code-number)
+            # Exclude intl phone numbers like 86-18929233070 and L/C-related lines
             elif re.fullmatch(r"[\d\.\-]{10,20}", clean) and not invoice.sellerBankAccountNumber:
-                # Check if it looks like an intl phone: 1-2 digit country code + hyphen + 9-11 digits
-                # Also check if previous line is L/C-related (not a bank account)
+                # Intl phone: 1-2 digit country code + hyphen + 9-11 digits
                 _prev_low_ctx = _prev_line.lower().strip('*').strip() if _prev_line else ''
                 _is_lc_ctx = any(k in _prev_low_ctx for k in ['l/c', 'credit', 'lc number', 'lc no'])
                 if not re.fullmatch(r"\d{1,3}-\d{9,11}", clean) and not _is_lc_ctx:
                     invoice.sellerBankAccountNumber = clean.replace(".", "")
             # Bank name without label
             elif "ngân hàng" in low and not invoice.sellerBank:
-                # Extract bank name
                 m = re.search(r"ngân hàng\s+(.+)", clean, re.I)
                 if m:
                     invoice.sellerBank = m.group(1).strip()
@@ -1304,39 +1208,37 @@ def parse_buyer(block: List[str], invoice: Invoice):
         low = clean.lower()
         matched = False
 
-        # ===== EMAIL =====
+        # Email
         email = extract_email(clean)
         if email and not invoice.buyerEmail:
             invoice.buyerEmail = email
 
-        # BUYER NAME - improved detection for various formats
-        # Handle: "Đơn vị (Co. name): X", "Tên đơn vị: X", "Company's name: X"
-        # Handle: "BÊN B (Bên mua): CÔNG TY..." - for BIÊN BẢN HỦY HÓA ĐƠN
+        # Buyer name: "Đơn vị (Co. name):", "Tên đơn vị:", "Company's name:", "BÊN B (Bên mua):"
         # Skip lines with "Người mua (Buyer):" that have CCCD immediately after
         if any(k in low for k in [
             "tên đơn vị",
-            "tên người mua hàng",  # Added
-            "người mua hàng",      # Added
+            "tên người mua hàng",
+            "người mua hàng",
             "họ tên người mua hàng",
-            "người mua",           # Added
+            "người mua",
             "khách hàng",
             "company's name",
             "đơn vị (co. name)",
             "co. name",
-            "bill to",              # Added for English invoices
-            "bên b (bên mua)",  # Added for BIÊN BẢN HỦY HÓA ĐƠN
-            "bên mua)",         # Partial match
-            "bên b:",           # Direct match
-            "consignee",        # EN: CONSIGNEE = Buyer
-            "sold to",          # EN: SOLD TO = Buyer
-            "delivery details",  # EN: Delivery Details section
-            "customer's details",  # EN: Customer's Details section
-            "customer:",        # EN: Customer: label
-            "company name",     # EN: COMPANY NAME
-            "full name",        # Customs/shipping: Full Name
+            "bill to",
+            "bên b (bên mua)",
+            "bên mua)",
+            "bên b:",
+            "consignee",
+            "sold to",
+            "delivery details",
+            "customer's details",
+            "customer:",
+            "company name",
+            "full name",
         ]) or low.strip() == "to:":
             pending_field = None
-            # Special handling for BÊN B pattern - extract after last colon
+            # BÊN B pattern: take the text after the last colon
             if "bên b" in low or "bên mua" in low:
                 colon_idx = clean.rfind(":")
                 if colon_idx != -1:
@@ -1346,10 +1248,9 @@ def parse_buyer(block: List[str], invoice: Invoice):
                         matched = True
                         continue
             
-            # For CONSIGNEE/COMPANY NAME/FULL NAME label: value is likely on the NEXT line or after colon
+            # CONSIGNEE/COMPANY NAME/FULL NAME: value after the colon or on the next line
             if any(k in low for k in ["company name", "consignee", "full name",
                                         "delivery details", "customer's details", "customer:"]):
-                # Check if there's a value after colon
                 if ":" in clean:
                     value = clean.split(":", 1)[-1].strip()
                     if clean.startswith("|"):
@@ -1405,20 +1306,19 @@ def parse_buyer(block: List[str], invoice: Invoice):
                         _label_prefixes = ['mã số thuế', 'địa chỉ', 'điện thoại', 'email', 'tax code', 'address', 'tel']
                         if not any(value.lower().startswith(lp) for lp in _label_prefixes):
                             invoice.buyerName = value
-                            pending_field = None  # Clear: name is set
+                            pending_field = None
             else:
                 if not invoice.buyerName:
                     pending_field = "buyerName"
             matched = True
 
-        # IMPORTER overrides CONSIGNEE — importer is usually the actual buyer
-        # But only match "Importer:", "Importer Name:", NOT "Importer Number:", "Importer EORI:", "Importer VAT:"
+        # IMPORTER overrides CONSIGNEE (usually the actual buyer); not "Importer Number/EORI/VAT"
         elif re.match(r'^\s*importer\s*(?:name\s*)?:', low) or low.strip() == 'importer':
             if ":" in clean:
                 value = clean.split(":", 1)[-1].strip()
                 if value and len(value) > 3:
                     invoice.buyerName = value
-                    invoice.buyerAddress = None  # Clear consignee address
+                    invoice.buyerAddress = None
                 else:
                     # Clear existing to allow override from next line
                     invoice.buyerName = None
@@ -1430,7 +1330,7 @@ def parse_buyer(block: List[str], invoice: Invoice):
                 pending_field = "buyerName"
             matched = True
 
-        #TAX CODE - support MST abbreviation
+        # Tax code (including MST abbreviation)
         elif "mã số thuế" in low or "tax code" in low or "mst" in low:
             _target = clean
             if clean.startswith("|"):
@@ -1450,7 +1350,7 @@ def parse_buyer(block: List[str], invoice: Invoice):
             pending_field = None
             matched = True
 
-        # ADDRESS - "Ship To Add:" or "Ship To Address:" shortcuts
+        # Address via "Ship To Add:" / "Ship To Address:"
         elif any(k in low for k in ["ship to add", "ship to address", "deliver to address"]):
             value = clean.split(":", 1)[-1].strip() if ":" in clean else ""
             if value and not invoice.buyerAddress:
@@ -1459,7 +1359,7 @@ def parse_buyer(block: List[str], invoice: Invoice):
                 pending_field = "buyerAddress"
             matched = True
             
-        # ADDRESS (including "Nhập tại kho" for internal transfer slips, "adresse" for French labels, "adress" for common misspelling)
+        # Address (also "Nhập tại kho", French "adresse", misspelled "adress")
         elif "địa chỉ" in low or "address" in low or "adress" in low or "nhập tại kho" in low or "adresse" in low:
             value = clean.split(":", 1)[-1].strip() if ":" in clean else ""
             if clean.startswith("|"):
@@ -1483,7 +1383,7 @@ def parse_buyer(block: List[str], invoice: Invoice):
                 pending_field = "buyerAddress"
             matched = True
 
-        # PHONE (FIX TEL + FAX + Phone number)
+        # Phone (Tel, Fax, Phone number)
         elif "điện thoại" in low or "tel" in low or "phone number" in low:
             _target = clean
             if clean.startswith("|"):
@@ -1504,7 +1404,6 @@ def parse_buyer(block: List[str], invoice: Invoice):
                     phone_clean = phone_val_raw.strip()
                     if len(re.sub(r'[^\d]', '', phone_clean)) >= 7:
                         invoice.buyerPhoneNumber = phone_clean
-            # Fallback to extract_phone
             if not invoice.buyerPhoneNumber:
                 phone = extract_phone(_target)
                 if phone:
@@ -1512,14 +1411,14 @@ def parse_buyer(block: List[str], invoice: Invoice):
             pending_field = None
             matched = True
 
-        # BANK 
+        # Bank
         elif "số tài khoản" in low or "account no" in low or "ac no" in low:
-            # Tìm số tài khoản
+            # Account number
             m_acc = re.search(r"(?:số tài khoản|stk|ac no)[:\s]*([0-9\.\-]+)", clean, re.I)
             if m_acc:
                 invoice.buyerBankAccountNumber = m_acc.group(1).replace(".", "")
             
-            # Tìm tên ngân hàng
+            # Bank name
             if "ngân hàng" in low:
                 m_bank = re.search(r"ngân hàng[:\s]*([^\n]+?)(?:\s*-\s*Chi nhánh|\s*$)", clean, re.I)
                 if m_bank:
@@ -1527,26 +1426,20 @@ def parse_buyer(block: List[str], invoice: Invoice):
             pending_field = None
             matched = True
 
-        # PAYMENT METHOD (Added check for mixed lines or standalone)
-        # Check this INDEPENDENTLY of elif chain because it might share line with Phone
+        # Payment method: checked outside the elif chain since it may share a line with phone
         if "hình thức thanh toán" in low or "payment method" in low:
-             # Extract text after the label
-             # Fix: Handle "(Payment method): TM/CK" -> should extract "TM/CK"
-             # Use lookbehind or just split by ':' last occurrence
+             # "(Payment method): TM/CK" -> "TM/CK"
              
-             # Attempt to clean specific garbage prefix "(Payment method)" inside the value
              m_pm = re.search(r"(?:hình thức thanh toán|payment method)[^:]*[:\s]+(.+)", clean, re.I)
              if m_pm:
                  pm_val = m_pm.group(1).strip()
-                 # Further cleanup if it starts with "(Payment method)"
+                 # Strip leftover "(Payment method)" prefix
                  pm_val = re.sub(r"^\(?Payment method\)?", "", pm_val, flags=re.I).strip(" :")
                  invoice.paymentMethod = pm_val
              pending_field = None
              matched = True
 
-
-
-        # CURRENCY
+        # Currency
         elif "đồng tiền thanh toán" in low:
             value = clean.split(":", 1)[-1].strip()
             if value:
@@ -1554,8 +1447,8 @@ def parse_buyer(block: List[str], invoice: Invoice):
             pending_field = None
             matched = True
 
-        # ===== CONTINUATION LINE (for multi-line values like address) =====
-        # Skip markdown separator lines (---) — they are not content
+        # Continuation line (multi-line values like address)
+        # Skip markdown separator lines (---)
         if not matched and pending_field and clean and re.fullmatch(r'-{2,}', clean.strip()):
             continue
         if not matched and pending_field and clean:
@@ -1603,7 +1496,7 @@ def parse_buyer(block: List[str], invoice: Invoice):
                     if _cells:
                         _clean_val = _cells[0]
                 
-                # If we are expecting address but buyerName is not set, and this first line looks like a company name
+                # Pending address but no buyerName yet: a company-like first line is the name
                 if pending_field == "buyerAddress" and not invoice.buyerName:
                     if any(k in _clean_val.lower() for k in ["ltd", "co.", "co, l", "company", "corporation", "corp", "jsc", "gmbh", "limited", "công ty", "doanh nghiệp", "tnhh", "cổ phần"]):
                         invoice.buyerName = _clean_val
@@ -1630,7 +1523,7 @@ def parse_buyer(block: List[str], invoice: Invoice):
                     pending_field = "buyerAddress"
                 continue
 
-        # ===== UNLABELED VALUES (for form-based format like Sample 6) =====
+        # Unlabeled values (form-based layouts)
         elif ":" not in clean:
             # Company name without label
             if any(k in low for k in ["công ty", "doanh nghiệp", "chi nhánh", "corporation", "co.,"]):
@@ -1661,7 +1554,7 @@ def parse_buyer(block: List[str], invoice: Invoice):
                     invoice.buyerPhoneNumber = clean
 
             # Bank Account
-            # EXCLUDE L/C numbers: check if previous line has 'l/c', 'credit', etc.
+            # Exclude L/C numbers (previous line mentions l/c, credit, ...)
             elif re.fullmatch(r"[\d\.\-]{9,20}", clean):
                 _prev_low_buyer = _prev_line.lower().strip('*').strip() if _prev_line else ''
                 _is_lc_buyer = any(k in _prev_low_buyer for k in ['l/c', 'credit', 'lc number', 'lc no'])
@@ -1687,21 +1580,19 @@ def parse_buyer(block: List[str], invoice: Invoice):
 
 
 def parse_table(block: List[str], invoice: Invoice):
-    """Parse table block - extract items AND summary totals from markdown table"""
+    """Parse the table block: line items and summary totals."""
     raw_table = "\n".join(block)
     items = parse_items_from_table(raw_table)
     invoice.itemList = items
     
-    # Also extract totals from markdown table summary rows
-    # These are rows like: |Tổng cộng:|||5.458.320|||436.666|5.894.986|
+    # Totals from markdown summary rows, e.g. |Tổng cộng:|||5.458.320|||436.666|5.894.986|
     for line in block:
         l = line.lower()
         
-        # Skip if not a markdown table row
         if "|" not in line:
             continue
         
-        # Parse |Tổng cộng:| row - last number is totalAmount (cộng tiền thanh toán)
+        # |Tổng cộng:| row: last number is totalAmount
         if "tổng cộng" in l and not invoice.totalAmount:
             nums = re.findall(r'[\d\.\,]+', line)
             if nums:
@@ -1709,10 +1600,7 @@ def parse_table(block: List[str], invoice: Invoice):
                  if val and val > 1000:
                      invoice.totalAmount = val
         
-        # Format Viettel: |Cộng tiền hàng hóa, dịch vụ:||||||14.027.784|1.122.216|15.150.000|
-        # Last number is totalAmount (thành tiền sau thuế)
-        # Format Viettel: |Cộng tiền hàng hóa, dịch vụ:||||||14.027.784|1.122.216|15.150.000|
-        # Last number is totalAmount (thành tiền sau thuế)
+        # Viettel: |Cộng tiền hàng hóa, dịch vụ:||...|14.027.784|1.122.216|15.150.000|, last number is totalAmount
         if ("cộng tiền hàng" in l or "cộng tiền dịch vụ" in l or "tổng tiền" in l or "tổng cộng" in l
                 or ("exw" in l and not invoice.totalAmount)):
             nums = re.findall(r'[\d\.\,]+', line)
@@ -1721,16 +1609,13 @@ def parse_table(block: List[str], invoice: Invoice):
                  parsed_nums = [n for n in parsed_nums if n is not None]
                  
                  if parsed_nums:
-                     # 1. Try to set totalAmount
                      val = parsed_nums[-1]
                      if val and val > 1000:
                          if not invoice.totalAmount: invoice.totalAmount = val
                      
-                     # 2. Try to extract PreTax and Tax via Summation Check
-                     # Logic: PreTax + Tax = Total
+                     # 2. Derive preTax and tax via PreTax + Tax = Total
                      if len(parsed_nums) >= 3:
-                         # Candidate positions: |...|PreTax|Tax|Total|
-                         # Total is [-1], Tax usually [-2], PreTax usually [-3]
+                         # Candidates: [-3]=PreTax, [-2]=Tax, [-1]=Total
                          total_cand = parsed_nums[-1]
                          tax_cand = parsed_nums[-2]
                          pre_cand = parsed_nums[-3]
@@ -1738,11 +1623,10 @@ def parse_table(block: List[str], invoice: Invoice):
                          if total_cand > 0:
                              # 1% tolerance + 10 units
                              if abs((pre_cand + tax_cand) - total_cand) < (total_cand * 0.01) + 10:
-                                 # FOUND IT! Force overwrite logic
+                                 # Consistent row found: overwrite
                                  invoice.taxAmount = tax_cand
                                  invoice.preTaxPrice = pre_cand
-                                 invoice.totalAmount = total_cand # Ensure total matches
-                                 # print(f"DEBUG: Found consistent tax row in TABLE: Pre={pre_cand}, Tax={tax_cand}, Total={total_cand}")
+                                 invoice.totalAmount = total_cand
         
         if "thuế suất" in l and "%" in l and not invoice.totalAmount:
             nums = re.findall(r'[\d\.]+', line)
@@ -1774,7 +1658,7 @@ def parse_table(block: List[str], invoice: Invoice):
                 if cells and cells[0].strip('* ').lower().startswith('total'):
                     weight_pattern = re.compile(r'\b(?:kg|lb|lbs|g|oz|ton|tons|mt)\b', re.I)
                     monetary_nums = []
-                    for cell in cells[1:]:  # skip the "TOTAL" label cell
+                    for cell in cells[1:]:
                         if weight_pattern.search(cell):
                             continue
                         # Also extract currency-prefixed numbers like USD6512, EUR1234
@@ -1785,19 +1669,14 @@ def parse_table(block: List[str], invoice: Invoice):
                             if val is not None:
                                 monetary_nums.append(val)
                     if monetary_nums:
-                        # Last number is the total amount
                         invoice.totalAmount = monetary_nums[-1]
 
-# TOTAL PARSER
-# =========================
 def parse_total(block: List[str], invoice: Invoice):
-    """Parse total/summary section including markdown table format"""
+    """Parse the total/summary section, including markdown table rows."""
     for line in block:
-
         l = line.lower()
 
-        # ===== SKIP ITEM-DETAIL LINES (not summary rows) =====
-        # These are sub-rows of item table, not total amounts
+        # Skip item-detail sub-rows (not summary rows)
         _skip_detail_keywords = [
             "customs tariff", "country of origin", "batch:", "batch no",
             "siret", "n°tva", "rcs ", "s.a.s", "iban:", "swift:",
@@ -1814,25 +1693,20 @@ def parse_total(block: List[str], invoice: Invoice):
         if re.match(r'^\s*\|?\s*[\d\s.+()\-]{8,}\s*\|?\s*$', line):
             continue
 
-        # Tổng cộng tiền thanh toán (Total payment) - multiple patterns
-        # Pattern 1: "Tổng cộng tiền thanh toán:" or "Total payment:"
-        # Pattern 2: Markdown table row "|Tổng cộng:|||...|229.997|" - last number is totalAmount
+        # Total payment ("Tổng cộng tiền thanh toán", "Total payment", "tổng tiền", "cộng tiền"); in table rows the last number is totalAmount
         
-        # FIX: Allow overwriting totalAmount because "Total Payment" is authoritative (Post-Tax)
-        # Added "tổng tiền", "cộng tiền" for VETC and Viettel cases
+        # "Total payment" is authoritative (post-tax), so overwrite totalAmount
         if "tổng cộng" in l or "total payment" in l or "tổng tiền" in l or "cộng tiền" in l or ("total" in l and "subtotal" not in l):
             # Skip weight/package totals — not monetary amounts
             _weight_kws = ["weight", "gross", "net weight", "package", "pkgs", "carton", "pallet", "tare"]
             if any(wk in l for wk in _weight_kws):
                 continue
-            # Check if markdown table row
             if "|" in line:
                 # Extract cells and filter out weight-related values (kg, lb, g, oz, ton)
                 cells = [c.strip() for c in line.split("|") if c.strip()]
                 monetary_nums = []
                 weight_pattern = re.compile(r'\b(?:kg|lb|lbs|g|oz|ton|tons|mt)\b', re.I)
                 for cell in cells:
-                    # Skip cells that contain weight units
                     if weight_pattern.search(cell):
                         continue
                     # Skip cells that are currency symbols only
@@ -1856,17 +1730,12 @@ def parse_total(block: List[str], invoice: Invoice):
                     
                 if parsed_nums:
                     val = parsed_nums[-1]
-                    # Case 180: Detect tax summary table rows like "| Tổng cộng | 78.450.000 | 6.276.000 |"
-                    # where the columns are (preTaxPrice, taxAmount), NOT totalAmount.
-                    # Heuristic: if the label is just "tổng cộng" (without "thanh toán"/"payment"),
-                    # and we have exactly 2 numbers where the first matches existing preTaxPrice,
-                    # treat the second as taxAmount.
+                    # Tax summary row "| Tổng cộng | 78.450.000 | 6.276.000 |": if the first number matches preTaxPrice, the second is taxAmount
                     _is_tax_summary = False
                     _label_cell = cells[0].lower() if cells else ''
                     _is_generic_total = ('tổng cộng' in _label_cell or 'total' in _label_cell)
                     _is_payment_total = any(k in _label_cell for k in ['thanh toán', 'payment', 'tiền thanh toán'])
                     if _is_generic_total and not _is_payment_total and len(parsed_nums) == 2:
-                        # Check if first number matches existing preTaxPrice
                         if invoice.preTaxPrice and abs(parsed_nums[0] - invoice.preTaxPrice) < 10:
                             invoice.taxAmount = parsed_nums[1]
                             _is_tax_summary = True
@@ -1874,9 +1743,8 @@ def parse_total(block: List[str], invoice: Invoice):
                     if not _is_tax_summary and val and val > 0:
                         invoice.totalAmount = val
                     else:
-                        # If no number on this line, but it's a TOTAL header, look at next line
-                        # This handles: | OTHER | TOTAL | \n | GBP 32499 | |
-                        # We find which index "TOTAL" is at
+                        # TOTAL header without a number: read the value from the next line at the same column
+                        # e.g. | OTHER | TOTAL | \n | GBP 32499 | |
                         t_cells = [c.lower().strip() for c in line.split('|')]
                         total_idx = -1
                         for i, c in enumerate(t_cells):
@@ -1885,7 +1753,6 @@ def parse_total(block: List[str], invoice: Invoice):
                                 break
                         
                         if total_idx != -1:
-                            # Look ahead at next line if it exists
                             current_idx = block.index(line)
                             if current_idx + 1 < len(block):
                                 next_line = block[current_idx + 1]
@@ -1898,11 +1765,8 @@ def parse_total(block: List[str], invoice: Invoice):
                                             if val and val > 0:
                                                 invoice.totalAmount = val
                     
-                    # Try to extract Tax and PreTax if 3 numbers exist (PreTax, Tax, Total)
+                    # Three numbers: [-3]=PreTax, [-2]=Tax, [-1]=Total, e.g. |8.333|667|9.000|
                     if len(parsed_nums) >= 3:
-                        # Example: |8.333|667|9.000| -> 9000 total, 667 tax, 8333 pretax
-                        # So: [-1]=Total, [-2]=Tax, [-3]=PreTax
-                        
                         tax_cand = parsed_nums[-2]
                         pre_cand = parsed_nums[-3]
                         
@@ -1916,7 +1780,7 @@ def parse_total(block: List[str], invoice: Invoice):
                 nums = re.findall(r'[\d\.\,]+', line)
                 if nums:
                     parsed_nums = [safe_parse_float(n) for n in nums]
-                    parsed_nums = [n for n in parsed_nums if n is not None and n > 0] # Filter valid numbers
+                    parsed_nums = [n for n in parsed_nums if n is not None and n > 0]
                     
                     if parsed_nums:
                         # 1. Last number is likely Total Amount
@@ -1930,16 +1794,12 @@ def parse_total(block: List[str], invoice: Invoice):
                             tax_cand = parsed_nums[-2]
                             pre_cand = parsed_nums[-3]
                             
-                            # Tolerance check
                             if abs((pre_cand + tax_cand) - total_cand) < (total_cand * 0.01) + 10:
                                 invoice.taxAmount = tax_cand
                                 invoice.preTaxPrice = pre_cand
-                                invoice.totalAmount = total_cand # Ensure consistency
+                                invoice.totalAmount = total_cand
                 else:
-                    # Case 180: Value-on-next-line pattern:
-                    # "Tổng cộng tiền thanh toán:"
-                    # "84.726.000"
-                    # Lookahead for number on subsequent lines
+                    # Value on next line: "Tổng cộng tiền thanh toán:" then "84.726.000"
                     _is_total_label = any(k in l for k in ["tổng cộng tiền thanh toán", "tổng tiền thanh toán",
                                                             "total payment", "total amount"])
                     if _is_total_label:
@@ -1954,13 +1814,12 @@ def parse_total(block: List[str], invoice: Invoice):
                                         invoice.totalAmount = val
                                     break
         
-        # Also try Total payment pattern
         if any(k in l for k in ["total payment", "total value", "grand total", "net amount"]) and not invoice.totalAmount:
             num = re.sub(r"[^\d]", "", line)
             if num:
                 invoice.totalAmount = float(num)
 
-        # Số tiền viết bằng chữ
+        # Amount in words (Số tiền viết bằng chữ)
         if "số tiền viết bằng chữ" in l or "in words" in l:
             # Handle pipe-table format: "| Total in Words | One Hundred... |"
             if '|' in line:
@@ -1975,7 +1834,7 @@ def parse_total(block: List[str], invoice: Invoice):
             if text_val:
                 invoice.invoiceTotalInWord = text_val
             
-            # --- Currency Inference from Words ---
+            # Currency inference from words
             if not invoice.currency:
                 low_val = text_val.lower()
                 if any(k in low_val for k in ["đồng", "vietnam dong", "vnđ", "vnd"]):
@@ -1994,17 +1853,15 @@ def parse_total(block: List[str], invoice: Invoice):
                  if convert_cur:
                      invoice.currency = convert_cur
 
-        # Thuế suất (VAT Rate)
-        # Scan for "Thuế suất", "VAT Rate", "Chịu thuế", "Tiền thuế GTGT" + "%"
+        # Tax rate: "Thuế suất", "VAT Rate", "Chịu thuế", "Tiền thuế GTGT" + "%"
         if (any(k in l for k in ["thuế suất", "vat rate", "chịu thuế", "thuế gtgt", "tax rate"])):
              m = re.search(r"(\d+%)", line)
              if m:
-                 val = m.group(1)  # e.g. "10%"
-                 # Heuristic: Prioritize lines that actually have MONEY values (populatd tax rows)
+                 val = m.group(1)
+                 # Prefer lines with money values (populated tax rows over empty ones)
                  # e.g. "Tổng tiền chịu thuế 8%: 14.000.000" vs "Tổng tiền chịu thuế 10%:" (empty)
                  has_value = False
                  nums = re.findall(r"[\d\.\,]+", line)
-                 # Check if any number is "long" enough to be money (> 3 digits/chars, excluding the % itself)
                  for n in nums:
                      # Simple check: length > 2 and not just equal to the percentage val
                      clean_n = n.replace('.', '').replace(',', '').strip()
@@ -2012,9 +1869,7 @@ def parse_total(block: List[str], invoice: Invoice):
                          has_value = True
                          break
                  
-                 # Logic: 
-                 # 1. If we found a value line -> FORCE overwrite (this is the active tax)
-                 # 2. If no value line -> Only set if empty (fallback)
+                 # A line with a value overrides; otherwise only fill if empty
                  if has_value:
                      invoice.taxPercent = val
                  elif not invoice.taxPercent:
@@ -2030,8 +1885,7 @@ def parse_total(block: List[str], invoice: Invoice):
                              invoice.taxPercent = m_perc.group(1)
                              break
         
-        # Tiền thuế (VAT amount)
-        # STRICT CHECK: Must not contain "tiền hàng" or "pre tax" to avoid matching PreTax line
+        # Tax amount (must not match the "tiền hàng"/"pre tax" line)
         if (any(k in l for k in ["tiền thuế", "vat amount", "sales tax"])) and "tiền hàng" not in l and "pre tax" not in l:
             # Handle "|Tổng tiền thuế: 4.968.262|" format
             val = None
@@ -2041,7 +1895,6 @@ def parse_total(block: List[str], invoice: Invoice):
                if nums:
                    val = safe_parse_float(nums[0])
             
-            # Fallback to finding all numbers in line
             if not val:
                  nums = re.findall(r"[\d\.\,]+", line)
                  if nums:
@@ -2052,7 +1905,6 @@ def parse_total(block: List[str], invoice: Invoice):
             else:
                 # Look ahead logic for "Sales Tax \n \n GBP 2,954"
                 current_idx = block.index(line)
-                # Search next 10 lines for a number
                 for offset in range(1, 10):
                     if current_idx + offset < len(block):
                         next_line = block[current_idx + offset]
@@ -2063,7 +1915,7 @@ def parse_total(block: List[str], invoice: Invoice):
                                 invoice.taxAmount = val
                                 break
         
-        # Tiền trước thuế (PreTax) - Added specific check for summary table
+        # Pre-tax amount
         if (any(k in l for k in ["tổng tiền hàng", "thành tiền trước thuế", "cộng tiền hàng", "cộng tiền bán hàng", "subtotal"])) and "thanh toán" not in l and "total amount" not in l:
              val = None
              if ":" in line:
@@ -2080,7 +1932,6 @@ def parse_total(block: List[str], invoice: Invoice):
              if val and val > 0:
                  invoice.preTaxPrice = val
              else:
-                 # Look ahead logic
                  current_idx = block.index(line)
                  for offset in range(1, 10):
                      if current_idx + offset < len(block):
@@ -2092,10 +1943,9 @@ def parse_total(block: List[str], invoice: Invoice):
                                  invoice.preTaxPrice = val
                                  break
 
-    # Default Currency - detect from block context
+    # Default currency from block context
     if not invoice.currency:
         block_text = '\n'.join(block)
-        # Check if invoice contains currency indicators (symbols + codes)
         if re.search(r'€|\(EURO\)|EUR|euro', block_text, re.I):
             invoice.currency = "EUR"
         elif re.search(r'\$|\(USD\)|USD|dollar', block_text, re.I):
@@ -2159,9 +2009,7 @@ def parse_total(block: List[str], invoice: Invoice):
         elif re.search(r'VND|VNĐ|đồng', block_text, re.I):
             invoice.currency = "VND"
 
-    # FALLBACK: If totalAmount is still missing or suspiciously small,
-    # find the largest number in the table block as totalAmount
-    # User insight: "The largest number in the table will definitely be totalAmount"
+    # Fallback: if totalAmount is missing or suspiciously small, use the largest number in the table
     
     all_numbers = []
     for line in block:
@@ -2174,7 +2022,6 @@ def parse_total(block: List[str], invoice: Invoice):
                                    "tarif", "tariff", "hs code", "lot number",
                                    "cone", "height", "diameter"]):
             continue
-        # Extract all number-like strings
         nums = re.findall(r'[\d\.\,]+', line)
         for n in nums:
             parsed = safe_parse_float(n)
@@ -2184,14 +2031,12 @@ def parse_total(block: List[str], invoice: Invoice):
     
     if all_numbers:
         max_num = max(all_numbers)
-        # Only use fallback if totalAmount is not set
         if not invoice.totalAmount and max_num >= 100:
             # Validate against item amounts if available
             if invoice.itemList:
                 item_sum = sum(it.amount or 0 for it in invoice.itemList)
                 if item_sum > 0 and max_num > item_sum * 2:
-                    # max_num is suspiciously larger than item sum — likely a non-financial number
-                    # Use item sum instead
+                    # Max number far exceeds the item sum (likely non-financial): use the item sum
                     invoice.totalAmount = item_sum
                 else:
                     invoice.totalAmount = max_num
@@ -2199,16 +2044,10 @@ def parse_total(block: List[str], invoice: Invoice):
                 invoice.totalAmount = max_num
 
 
-# GLOBAL FIELDS PARSER - scan toàn bộ raw text để tìm invoiceID, invoiceFormNo
-# =========================
 def parse_global_fields(raw_text: str, invoice: Invoice):
-    """
-    Scan toàn bộ raw text để tìm các trường quan trọng chưa được parse:
-    - invoiceID: Số (No.): 00000721 hoặc Số: **00000XXX**
-    - invoiceFormNo: Ký hiệu (Serial No): 1C25THO hoặc Ký hiệu: 1C25THO
-    """
+    """Scan the full raw text for fields not found in blocks (invoiceID, invoiceFormNo, totals, parties, ...)."""
     
-    # ===== INVOICE DATE (fallback) =====
+    # Invoice date (fallback)
     if not invoice.invoiceDate:
         months = {'jan': '01', 'feb': '02', 'mar': '03', 'apr': '04', 'may': '05', 'jun': '06',
                   'jul': '07', 'aug': '08', 'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12'}
@@ -2259,16 +2098,12 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 if month_abbr in months:
                     invoice.invoiceDate = f"{day}/{months[month_abbr]}/{year}"
     
-    # ===== CURRENCY — detect from invoice text, do NOT default to VND =====
-    # Strategy: scan for explicit currency signals with confidence scoring.
-    # Only assign VND if no other currency is found AND the invoice is clearly VN.
+    # Currency: score explicit signals; never default to VND without clear Vietnamese evidence
     if not invoice.currency:
         text_upper = raw_text.upper()
 
-        # ----- Confidence scoring per currency -----
         scores = {}
 
-        # USD signals
         usd_score = 0
         usd_score += raw_text.count('$') * 3          # $ symbol (strong)
         usd_score += raw_text.count('USD$') * 2
@@ -2285,7 +2120,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if usd_score > 0:
             scores['USD'] = usd_score
 
-        # EUR signals
         eur_score = 0
         eur_score += raw_text.count('€') * 3
         if re.search(r'\bEUR\b', text_upper): eur_score += 5
@@ -2298,7 +2132,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if eur_score > 0:
             scores['EUR'] = eur_score
 
-        # CNY / RMB signals
         cny_score = 0
         cny_score += raw_text.count('¥') * 3
         if re.search(r'\bCNY\b|\bRMB\b', text_upper): cny_score += 5
@@ -2306,14 +2139,12 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if cny_score > 0:
             scores['CNY'] = cny_score
 
-        # GBP signals
         gbp_score = 0
         gbp_score += raw_text.count('£') * 3
         if re.search(r'\bGBP\b', text_upper): gbp_score += 5
         if gbp_score > 0:
             scores['GBP'] = gbp_score
 
-        # JPY signals
         jpy_score = 0
         if re.search(r'\bJPY\b', text_upper): jpy_score += 5
         if jpy_score > 0:
@@ -2325,14 +2156,13 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if re.search(r'\bVN[DĐ]\b', text_upper): vnd_score += 3
         if re.search(r'đồng\b', raw_text, re.I): vnd_score += 2
         if re.search(r'nghìn|triệu|tỷ', raw_text, re.I): vnd_score += 1
-        # Case 174: Vietnamese GTGT invoice structure → strong VND indicator
+        # Vietnamese GTGT invoice structure → strong VND indicator
         if re.search(r'HÓA\s+ĐƠN\s+GIÁ\s+TRỊ\s+GIA\s+TĂNG', raw_text): vnd_score += 3
         if re.search(r'thuế\s+(?:suất\s+)?GTGT|VAT\s+(?:rate|payable)', raw_text, re.I): vnd_score += 2
         if re.search(r'Mã\s+số\s+thuế', raw_text): vnd_score += 1
         if vnd_score > 0:
             scores['VND'] = vnd_score
 
-        # INR signals (Indian Rupee)
         inr_score = 0
         inr_score += raw_text.count('₹') * 3  # ₹ symbol (strong)
         if re.search(r'\bINR\b', text_upper): inr_score += 5
@@ -2341,7 +2171,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if inr_score > 0:
             scores['INR'] = inr_score
 
-        # KRW signals (Korean Won)
         krw_score = 0
         krw_score += raw_text.count('₩') * 3
         if re.search(r'\bKRW\b', text_upper): krw_score += 5
@@ -2349,7 +2178,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if krw_score > 0:
             scores['KRW'] = krw_score
 
-        # THB signals (Thai Baht)
         thb_score = 0
         thb_score += raw_text.count('฿') * 3
         if re.search(r'\bTHB\b', text_upper): thb_score += 5
@@ -2357,7 +2185,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if thb_score > 0:
             scores['THB'] = thb_score
 
-        # TRY signals (Turkish Lira)
         try_score = 0
         try_score += raw_text.count('₺') * 3
         if re.search(r'\bTRY\b', text_upper): try_score += 5
@@ -2365,7 +2192,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if try_score > 0:
             scores['TRY'] = try_score
 
-        # RUB signals (Russian Ruble)
         rub_score = 0
         rub_score += raw_text.count('₽') * 3
         if re.search(r'\bRUB\b', text_upper): rub_score += 5
@@ -2373,7 +2199,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if rub_score > 0:
             scores['RUB'] = rub_score
 
-        # PHP signals (Philippine Peso)
         php_score = 0
         php_score += raw_text.count('₱') * 3
         if re.search(r'\bPHP\b', text_upper): php_score += 5
@@ -2381,7 +2206,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if php_score > 0:
             scores['PHP'] = php_score
 
-        # AUD signals (Australian Dollar)
         aud_score = 0
         if re.search(r'\bAUD\b', text_upper): aud_score += 5
         if re.search(r'A\$\s*[\d,.]', raw_text): aud_score += 4
@@ -2389,7 +2213,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if aud_score > 0:
             scores['AUD'] = aud_score
 
-        # CAD signals (Canadian Dollar)
         cad_score = 0
         if re.search(r'\bCAD\b', text_upper): cad_score += 5
         if re.search(r'CA?\$\s*[\d,.]', raw_text): cad_score += 4
@@ -2397,7 +2220,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if cad_score > 0:
             scores['CAD'] = cad_score
 
-        # SGD signals (Singapore Dollar)
         sgd_score = 0
         if re.search(r'\bSGD\b', text_upper): sgd_score += 5
         if re.search(r'S\$\s*[\d,.]', raw_text): sgd_score += 4
@@ -2405,7 +2227,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if sgd_score > 0:
             scores['SGD'] = sgd_score
 
-        # CHF signals (Swiss Franc)
         chf_score = 0
         if re.search(r'\bCHF\b', text_upper): chf_score += 5
         if re.search(r'\bFr\.\s*[\d,.]', raw_text): chf_score += 3
@@ -2413,7 +2234,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if chf_score > 0:
             scores['CHF'] = chf_score
 
-        # HKD signals (Hong Kong Dollar)
         hkd_score = 0
         if re.search(r'\bHKD\b', text_upper): hkd_score += 5
         if re.search(r'HK\$\s*[\d,.]', raw_text): hkd_score += 4
@@ -2421,7 +2241,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if hkd_score > 0:
             scores['HKD'] = hkd_score
 
-        # TWD signals (Taiwan Dollar)
         twd_score = 0
         if re.search(r'\bTWD\b', text_upper): twd_score += 5
         if re.search(r'NT\$\s*[\d,.]', raw_text): twd_score += 4
@@ -2429,7 +2248,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if twd_score > 0:
             scores['TWD'] = twd_score
 
-        # MYR signals (Malaysian Ringgit)
         myr_score = 0
         if re.search(r'\bMYR\b', text_upper): myr_score += 5
         if re.search(r'\bRM\s*[\d,.]', raw_text): myr_score += 4
@@ -2437,7 +2255,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if myr_score > 0:
             scores['MYR'] = myr_score
 
-        # IDR signals (Indonesian Rupiah)
         idr_score = 0
         if re.search(r'\bIDR\b', text_upper): idr_score += 5
         if re.search(r'\bRp\s*[\d.]', raw_text): idr_score += 4
@@ -2464,28 +2281,24 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if dkk_score > 0:
             scores['DKK'] = dkk_score
 
-        # NZD signals (New Zealand Dollar)
         nzd_score = 0
         if re.search(r'\bNZD\b', text_upper): nzd_score += 5
         if re.search(r'NZ\$\s*[\d,.]', raw_text): nzd_score += 4
         if nzd_score > 0:
             scores['NZD'] = nzd_score
 
-        # ZAR signals (South African Rand)
         zar_score = 0
         if re.search(r'\bZAR\b', text_upper): zar_score += 5
         if re.search(r'\bRand\b', raw_text, re.I): zar_score += 3
         if zar_score > 0:
             scores['ZAR'] = zar_score
 
-        # AED signals (UAE Dirham)
         aed_score = 0
         if re.search(r'\bAED\b', text_upper): aed_score += 5
         if re.search(r'Dirham', raw_text, re.I): aed_score += 3
         if aed_score > 0:
             scores['AED'] = aed_score
 
-        # SAR signals (Saudi Riyal)
         sar_score = 0
         if re.search(r'\bSAR\b', text_upper): sar_score += 5
         if '﷼' in raw_text: sar_score += 3
@@ -2493,7 +2306,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if sar_score > 0:
             scores['SAR'] = sar_score
 
-        # BRL signals (Brazilian Real)
         brl_score = 0
         if re.search(r'\bBRL\b', text_upper): brl_score += 5
         if re.search(r'R\$\s*[\d,.]', raw_text): brl_score += 4
@@ -2501,14 +2313,12 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if brl_score > 0:
             scores['BRL'] = brl_score
 
-        # MXN signals (Mexican Peso)
         mxn_score = 0
         if re.search(r'\bMXN\b', text_upper): mxn_score += 5
         if re.search(r'Mexican\s*Peso', raw_text, re.I): mxn_score += 4
         if mxn_score > 0:
             scores['MXN'] = mxn_score
 
-        # PLN signals (Polish Zloty)
         pln_score = 0
         if re.search(r'\bPLN\b', text_upper): pln_score += 5
         if 'zł' in raw_text or 'ZŁ' in raw_text: pln_score += 4
@@ -2516,7 +2326,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if pln_score > 0:
             scores['PLN'] = pln_score
 
-        # CZK signals (Czech Koruna)
         czk_score = 0
         if re.search(r'\bCZK\b', text_upper): czk_score += 5
         if 'Kč' in raw_text: czk_score += 4
@@ -2525,13 +2334,12 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
             scores['CZK'] = czk_score
 
         if scores:
-            # Pick the currency with the highest confidence score
             invoice.currency = max(scores, key=lambda c: scores[c])
         # If no signal found → leave currency as None (do not force VND)
     
-    # ===== INVOICE ID =====
+    # Invoice ID
     if not invoice.invoiceID:
-        # Change 2: Global fallback for Vietnamese GTGT "Số:" pattern (before other patterns)
+        # Vietnamese GTGT "Số:" pattern (checked first)
         _m_so = re.search(r'(?:^|\\n|\n)\s*Số\s*(?:\([^)]*\))?\s*[:：]\s*\*{0,2}(\d{3,})\*{0,2}', raw_text, re.I)
         if _m_so:
             # Verify not preceded by address context
@@ -2543,17 +2351,14 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         m = re.search(r'(?:hóa đơn bị hủy|hoá đơn bị huỷ)[^,\n]*,\s*(?:ký hiệu\s+)?[^,]+,\s*số\s+(\d{5,})', raw_text, re.I)
         if m:
             invoice.invoiceID = m.group(1)
-            # print(f"DEBUG: Found InvoiceID via BIÊN BẢN HỦY format: '{m.group(1)}'")
         
         # Pattern 0.5: COMMERCIAL INVOICE - No20250321003 or INVOICE - No.12345
         if not invoice.invoiceID:
             m = re.search(r'INVOICE\s*[-–—]\s*No\.?\s*([A-Z0-9]+)', raw_text, re.I)
             if m:
                 invoice.invoiceID = m.group(1)
-                # print(f"DEBUG: Found InvoiceID via COMMERCIAL INVOICE format: '{m.group(1)}'")
         
-        # Pattern 1: Explicit line start "Số: 3" or similar (but NOT "Số biên bản")
-        # Must NOT be preceded by colon/comma (to avoid "Địa chỉ: Số 10, ngách...")
+        # Pattern 1: line-start "Số: 3" (not "Số biên bản"), not after ':' or ',' (e.g. "Địa chỉ: Số 10, ngách...")
         if not invoice.invoiceID:
             m = re.search(r'(?:^|\n)\s*(?:Số|So|No\.?)(?!\s*biên bản)(?!\s*\d+\s*,\s*(?:ngách|ngõ|đường|phố|phường))\s*(?:\([^)]*\))?\s*[:\s]+\**(\d+)\**', raw_text, re.I)
             if m:
@@ -2567,10 +2372,9 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 _is_address_after = any(ak in _after_match for ak in _addr_kws_after)
                 if not re.search(r'(?:địa chỉ|address|add\.)', _before_match, re.I) and not _is_address_after:
                     val = m.group(1).lstrip('0') or m.group(1)
-                    # print(f"DEBUG: Found InvoiceID via Regex 1 (Simple): '{val}'")
                     invoice.invoiceID = val
             else:
-                # Pattern 2: Old complex pattern fallback (but NOT "Số biên bản")
+                # Pattern 2: legacy complex pattern (not "Số biên bản")
                 m = re.search(r'(?<!biên bản\s)Số\s*(?:\([^)]*\))?\s*[:\s]*\**(\d+)\**', raw_text, re.I)
                 if m:
                     # Extra check: reject if preceded by 'Địa chỉ', 'Address', or address context
@@ -2585,7 +2389,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                      if m:
                          invoice.invoiceID = m.group(1)
                 
-                # Pattern 4 (No.):...
+                # Pattern 4: "(No.): ..."
                 if not invoice.invoiceID:
                      m = re.search(r'\(No\.?\)[:\s]*([\d]{3,12})', raw_text, re.I)
                      if m:
@@ -2598,11 +2402,10 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                          invoice.invoiceID = m.group(1).lstrip('0') or m.group(1)
     
         # Pattern 6: Number: IVN2025121 or Invoice Number: 12345 (English format)
-        # Exclude: Importer Number, Order Number, Account Number, etc.
         if not invoice.invoiceID:
             m = re.search(r'\bNumber\s*[:\s]+([A-Z]{2,5}\d+|\d{2,})', raw_text, re.I)
             if m:
-                # Check context: exclude Importer Number, Order Number, Account Number, HS Number, Credit Number, etc.
+                # Exclude Importer/Order/Account/HS/Credit Number contexts
                 before = raw_text[max(0, m.start()-20):m.start()].lower()
                 _excluded_prefixes = ['importer', 'order', 'account', 'phone', 'contact',
                                       'sales order', 'waybill', 'tracking', 'package',
@@ -2616,8 +2419,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
             if m:
                 invoice.invoiceID = m.group(1)
     
-    # ===== STANDALONE No: AND DATE: PATTERNS (non-pipe lines) =====
-    # Only for English commercial invoices to avoid conflict with VN "Số (No.):" format
+    # Standalone No:/Date: on non-pipe lines; EN invoices only, to avoid clashing with VN "Số (No.):"
     if not invoice.invoiceID and _is_en_invoice(raw_text):
         _clean_for_no = re.sub(r'\*\*([^*]+)\*\*', r'\1', raw_text)
         m_no = re.search(r'(?:^|\n)\s*No\.?\s*:\s*([A-Z0-9][A-Za-z0-9\-/]{2,})', _clean_for_no)
@@ -2633,7 +2435,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
             if _mabbr in _months:
                 invoice.invoiceDate = f"{m_date.group(2).zfill(2)}/{_months[_mabbr]}/{m_date.group(3)}"
 
-    # ===== INVOICE FORM NO (Ký hiệu / Serial) =====
+    # Invoice form no (Ký hiệu / Serial)
     if not invoice.invoiceFormNo:
         # Pattern 0: BIÊN BẢN HỦY HÓA ĐƠN format - "Hóa đơn bị hủy: Mẫu số 1, ký hiệu C25THO"
         # Extract: invoiceSerial = "1", invoiceFormNo = "C25THO"
@@ -2643,7 +2445,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 invoice.invoiceSerial = m.group(1)
             if m.group(2):
                 invoice.invoiceFormNo = m.group(2)
-                # print(f"DEBUG: Found FormNo via BIÊN BẢN HỦY format: Serial='{m.group(1)}', FormNo='{m.group(2)}'")
         
         # Pattern 0b: Direct "Mẫu số:" extraction (may be outside header block)
         if not invoice.invoiceFormNo:
@@ -2673,26 +2474,23 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                             invoice.invoiceFormNo = serial_value
                         break
         
-        # Pattern 2: Mã của cơ quan thuế: M1-25-7FGBT-00000000315 (Viettel format)
-        # Use the middle part (7FGBT) as invoiceFormNo
+        # Pattern 2: Viettel "Mã của cơ quan thuế: M1-25-7FGBT-00000000315"; formNo is the middle part (7FGBT)
         if not invoice.invoiceFormNo:
             m = re.search(r'Mã của cơ quan thuế[:\s]*([\w\-]+)', raw_text, re.I)
             if m:
-                # Extract formNo from pattern like M1-25-7FGBT-00000000315
                 parts = m.group(1).split('-')
                 if len(parts) >= 3:
-                    invoice.invoiceFormNo = parts[2]  # e.g. "7FGBT"
+                    invoice.invoiceFormNo = parts[2]
     
-    # ===== INVOICE TOTAL — highest priority override =====
-    # "Invoice Total (Incoterms® 2010)\nFOB Brisbane USD $50340.00"
-    # Always override — "Invoice Total" is the most authoritative total label
+    # "Invoice Total" is the most authoritative total label: always override
+    # e.g. "Invoice Total (Incoterms® 2010)\nFOB Brisbane USD $50340.00"
     m_inv_total = re.search(r'Invoice\s+Total[^\n]*\n[^\n]*(?:USD\s*)?\$\s*([\d\,\.]+)', raw_text, re.I)
     if m_inv_total:
         val = safe_parse_float(m_inv_total.group(1))
         if val and val > 0:
             invoice.totalAmount = val
 
-    # ===== TOTAL AMOUNT (fallback from raw text) =====
+    # Total amount (fallback from raw text)
     if not invoice.totalAmount:
         # Pattern 1: Tổng cộng tiền thanh toán (Total payment): 4.811.400 (non-table)
         m = re.search(r'[Tt]ổng cộng tiền thanh toán[^:]*:\s*([\d\.\,]+)', raw_text)
@@ -2770,7 +2568,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     pass
         
         # Pattern 10: Total Value(总申报价值): $2,614 or "Total Value: 2614"
-        #   Also handles pipe-table: "Total Value (总申报价值): | $2,614 |"
+        # Also pipe-table: "Total Value (总申报价值): | $2,614 |"
         if not invoice.totalAmount:
             m = re.search(r'Total\s+Value[^:\n]*(?:\([^)]*\))?\s*:\s*\|?\s*\$?([\d\.\,]+)', raw_text, re.I)
             if m:
@@ -2783,12 +2581,10 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     pass
         
         # Pattern 11: Fallback - use invoiceTotalInWord if available
-        # Convert Vietnamese words to number (e.g. "Ba trăm bảy mươi triệu" -> 370000000)
         if not invoice.totalAmount and invoice.invoiceTotalInWord:
             converted = vietnamese_words_to_number(invoice.invoiceTotalInWord)
             if converted > 0:
                 invoice.totalAmount = converted
-        
         
         # Pattern 12b: "| Invoice Total ... | ... | USD | $25475.00 |" (pipe table)
         if not invoice.totalAmount:
@@ -2819,7 +2615,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 if val and val > 0:
                     invoice.totalAmount = val
     
-        
         # Pattern 16: Last/largest $USD value in text as fallback
         if not invoice.totalAmount:
             usd_vals = re.findall(r'\$\s*(?:USD\s*)?([\d\,\.]+)', raw_text, re.I)
@@ -2832,9 +2627,8 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 if max_val > 10:
                     invoice.totalAmount = max_val
     
-    # ===== CURRENCY DETECTION (Auto-detect from raw text) =====
+    # Currency detection from raw text
     if not invoice.currency or invoice.currency == "VND":
-        # Check if raw text contains non-VND currency prefixes/codes
         currency_patterns = [
             (r'\b(GBP)\s+[\d\.\,]+', 'GBP'),
             (r'\b(USD)\s+[\d\.\,]+', 'USD'),
@@ -2852,8 +2646,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 invoice.currency = curr
                 break
     
-    # ===== SELLER BANK INFO (fallback from BENEFICIARY section) =====
-    # For commercial invoices where BANK INFORMATION appears outside seller block
+    # Seller bank info from the BENEFICIARY section (bank info outside the seller block)
     if not invoice.sellerBankAccountNumber:
         m = re.search(r"BENEFICIARY'?S?\s*ACCOUNT[:\s]*([0-9]+)", raw_text, re.I)
         if m:
@@ -2864,7 +2657,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if m:
             invoice.sellerBank = m.group(1).strip()
     
-    # ===== SELLER PHONE (fallback) =====
+    # Seller phone (fallback)
     if not invoice.sellerPhoneNumber:
         m = re.search(r'TEL[:\s]+(\+?[\d\s\-\(\)\.]{7,})', raw_text, re.I)
         if m:
@@ -2872,7 +2665,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
             if len(phone) >= 7:
                 invoice.sellerPhoneNumber = m.group(1).strip()
     
-    # ===== INVOICE NAME (fallback) =====
+    # Invoice name (fallback)
     if not invoice.invoiceName:
         # Pattern 1: Standalone "INVOICE" or "PACKING LIST" or "HÓA ĐƠN GTGT"
         m = re.search(r'^(INVOICE|PACKING\s+LIST|HÓA ĐƠN\s*(?:GTGT|GIÁ TRỊ GIA TĂNG)?)\s*$', raw_text, re.I | re.MULTILINE)
@@ -2889,9 +2682,8 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         if not invoice.invoiceName and _is_en_invoice(raw_text):
             invoice.invoiceName = "INVOICE"
     
-    # ===== SELLER NAME (fallback + override) =====
-    # Pattern 1: "Đơn vị bán:" hoặc "Đơn vị bán hàng:" - ALWAYS search
-    # This is the most reliable pattern, so it should override signature-based garbage
+    # Seller name (fallback + override)
+    # Pattern 1: "Đơn vị bán (hàng):" is most reliable and overrides signature-based garbage
     m = re.search(r'[Đđ]ơn vị bán[^:]*:\s*([^\n]+)', raw_text)
     if m:
         val = m.group(1).strip().strip('*')
@@ -2944,33 +2736,30 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
             if val and len(val) > 5 and any(company in val.upper() for company in ['CÔNG TY', 'CHI NHÁNH', 'CORPORATION', 'CO.']):
                 invoice.sellerName = val
     
-    # SANITIZE: If sellerName is a section header label (not actual company), clear it
+    # Clear sellerName if it is a section header label, not a company
     if invoice.sellerName:
         seller_lower = invoice.sellerName.lower()
         header_labels = ["information", "寄货人", "资料", "收货人", "shipper", "consignee"]
         if any(lbl in seller_lower for lbl in header_labels):
             invoice.sellerName = None
     
-    # ===== SELLER TAX CODE (fallback) =====
+    # Seller tax code (fallback)
     if not invoice.sellerTaxCode:
-        # Look for first tax code after seller name or "Mã số thuế" that appears BEFORE buyer section
-        # Pattern: Mã số thuế: 0108921542 or MST (Tax Code): 0110265168
+        # First tax code before the buyer section, e.g. "MST (Tax Code): 0110265168"
         
-        # Find buyer section start to limit search area
         buyer_keywords = ["người mua", "tên người mua", "buyer", "the buyer",
                           "consignee", "bill to", "sold to", "ship to", "importer"]
-        buyer_pos = len(raw_text)  # Default: end of text
+        buyer_pos = len(raw_text)
         raw_lower = raw_text.lower()
         for kw in buyer_keywords:
             pos = raw_lower.find(kw)
             if pos > 0 and pos < buyer_pos:
                 buyer_pos = pos
         
-        # Search only in text BEFORE buyer section
         seller_section = raw_text[:buyer_pos]
         m = re.search(r'(?:[Mm]ã số thuế|MST)[^:]*:\s*(\d[\d\s\-]+)', seller_section)
         if m:
-            tax = re.sub(r'\s+', '', m.group(1))  # Remove spaces
+            tax = re.sub(r'\s+', '', m.group(1))
             if len(tax) >= 10:
                 invoice.sellerTaxCode = tax
         
@@ -2985,7 +2774,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         
         # Pattern 3: "Company Tax ID: 93377112" or "Tax ID: 12345678" (EN invoices)
         if not invoice.sellerTaxCode:
-            # Search in seller section only (before buyer/consignee)
             _buyer_kws = ["consignee", "bill to", "sold to", "ship to", "importer",
                           "người mua", "the buyer", "buyer:"]
             _buyer_pos = len(raw_text)
@@ -3001,7 +2789,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 if len(tax_val) >= 5:
                     invoice.sellerTaxCode = tax_val
     
-    # ===== SELLER EMAIL (fallback) =====
+    # Seller email (fallback)
     if not invoice.sellerEmail:
         # Search for email in seller section (before buyer/consignee)
         _buyer_kws = ["consignee", "bill to", "sold to", "ship to", "importer",
@@ -3016,7 +2804,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         m = re.search(r'[\w\.\-+]+@[\w\.\-]+\.\w{2,}', _seller_section)
         if m:
             invoice.sellerEmail = m.group(0)
-    # ===== BUYER NAME (fallback) =====
+    # Buyer name (fallback)
     if not invoice.buyerName:
         # Pattern 1: "Tên đơn vị:" hoặc "Company's name:"
         m = re.search(r'(?:[Tt]ên đơn vị|[Cc]ompany\'?s?\s*name)[^:]*:\s*([^\n]+)', raw_text)
@@ -3066,9 +2854,9 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 if val and len(val) > 2:
                     invoice.buyerName = val
     
-    # ===== BUYER TAX CODE (fallback) =====
+    # Buyer tax code (fallback)
     if not invoice.buyerTaxCode:
-        # Find tax code AFTER buyer section markers
+        # Search for a tax code after the buyer section markers
         buyer_markers = ['người mua', 'buyer', 'khách hàng', 'đơn vị mua', 'tên đơn vị']
         buyer_pos = -1
         for marker in buyer_markers:
@@ -3077,7 +2865,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 buyer_pos = max(buyer_pos, pos)
         
         if buyer_pos > 0:
-            # Search for tax code after buyer section
             buyer_text = raw_text[buyer_pos:]
             m = re.search(r'[Mm]ã\s*số\s*thuế[^:]*:\s*(\d{10,14})', buyer_text)
             if m:
@@ -3085,7 +2872,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 if m.group(1) != invoice.sellerTaxCode:
                     invoice.buyerTaxCode = m.group(1)
     
-    # ===== POST-PROCESS: Extract phone numbers embedded in address fields =====
+    # Post-process: extract phone numbers embedded in address fields
     _phone_re = re.compile(r'[\+]?\d[\d\s\-\(\)]{7,}')
     for _prefix in ['seller', 'buyer']:
         addr_field = f'{_prefix}Address'
@@ -3093,7 +2880,6 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
         addr_val = getattr(invoice, addr_field, None)
         phone_val = getattr(invoice, phone_field, None)
         if addr_val and not phone_val:
-            # Check if address contains a phone number segment
             parts = [p.strip() for p in addr_val.split(',')]
             cleaned_parts = []
             for part in parts:
@@ -3103,7 +2889,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     cleaned_parts.append(part)
             if len(cleaned_parts) < len(parts):
                 setattr(invoice, addr_field, ', '.join(cleaned_parts).strip(', '))
-    # ===== PRE-TAX PRICE (fallback) =====
+    # Pre-tax price (fallback)
     if not invoice.preTaxPrice:
         # Pattern 1: "Cộng tiền hàng:" hoặc "Tiền hàng chưa thuế:"
         patterns = [
@@ -3121,7 +2907,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     invoice.preTaxPrice = val
                     break
     
-    # ===== TAX AMOUNT (fallback) =====
+    # Tax amount (fallback)
     if not invoice.taxAmount:
         # Pattern 1: "Thuế GTGT:" hoặc "Tiền thuế GTGT:"
         patterns = [
@@ -3139,7 +2925,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     invoice.taxAmount = float(num)
                     break
     
-    # ===== TAX PERCENT (fallback) =====
+    # Tax percent (fallback)
     if not invoice.taxPercent:
         # Pattern 1: "Thuế suất: 8%" hoặc "VAT: 10%"
         patterns = [
@@ -3154,7 +2940,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                 invoice.taxPercent = m.group(1)
                 break
     
-    # ===== DISCOUNT TOTAL (NEW!) =====
+    # Discount total
     if not invoice.discountTotal:
         # Pattern: "Chiết khấu:", "Giảm giá:", "Discount:" — must be on SAME LINE (no newline crossing)
         patterns = [
@@ -3175,7 +2961,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     invoice.discountTotal = val
                     break
     
-    # ===== PAYMENT METHOD (fallback) =====
+    # Payment method (fallback)
     if not invoice.paymentMethod:
         # Pattern: "Hình thức thanh toán:", "Payment method:", "Payment:"
         patterns = [
@@ -3207,7 +2993,7 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     invoice.paymentMethod = val
                     break
     
-    # ===== INVOICE TOTAL IN WORD (fallback) =====
+    # Invoice total in words (fallback)
     if not invoice.invoiceTotalInWord:
         # Pattern 1: "Bằng chữ:" hoặc "Số tiền bằng chữ:"
         # Strip markdown bold/italic for cleaner matching
@@ -3238,22 +3024,15 @@ def parse_global_fields(raw_text: str, invoice: Invoice):
                     break
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# EN COMMERCIAL INVOICE PRE-PARSER
-# Runs BEFORE detect_blocks() to extract fields from EN invoice patterns.
-# Only activates when VN markers are absent. Does NOT modify VN logic.
-# ═══════════════════════════════════════════════════════════════════════════════
-
 def _is_en_invoice(raw_text: str) -> bool:
     """Check if this is an EN commercial invoice (not VN tax invoice)."""
     low = raw_text.lower()
-    # VN markers — if ANY present, skip EN pre-parser
+    # Any VN marker disables the EN pre-parser
     vn_markers = ["hóa đơn giá trị gia tăng", "đơn vị bán hàng", "mã số thuế",
                   "phiếu xuất kho", "phiếu nhập kho", "biên bản hủy",
                   "người mua hàng", "tiền thuế gtgt", "cộng tiền hàng"]
     if any(m in low for m in vn_markers):
         return False
-    # EN markers — need at least one
     en_markers = ["commercial invoice", "proforma invoice", "packing list", "invoice",
                   "bill to", "consignee", "shipper", "exporter",
                   "the seller:", "the buyer:", "ship to", "ship from"]
@@ -3261,9 +3040,7 @@ def _is_en_invoice(raw_text: str) -> bool:
 
 
 def _extract_after_label(text: str, label_pattern: str, max_lines: int = 3) -> tuple:
-    """Extract name + address lines after a label pattern.
-    Returns (name, address) or (None, None).
-    """
+    """Return (name, address) found after a label pattern, or (None, None)."""
     m = re.search(label_pattern, text, re.I | re.MULTILINE)
     if not m:
         return None, None
@@ -3271,12 +3048,10 @@ def _extract_after_label(text: str, label_pattern: str, max_lines: int = 3) -> t
     # Check if value is on the same line after ":"
     rest_of_line = text[m.end():].split('\n')[0].strip().strip(':').strip()
     
-    # Collect following lines
     after = text[m.end():]
     lines = []
     for line in after.split('\n'):
         line = line.strip().strip('*').strip('#').strip()
-        # Remove markdown bold
         line = re.sub(r'\*\*([^*]+)\*\*', r'\1', line)
         if not line or line == '---':
             if lines:
@@ -3322,14 +3097,13 @@ def _extract_after_label(text: str, label_pattern: str, max_lines: int = 3) -> t
             continue
         lines.append(line)
     
-    
     # Sub-labels that should be skipped when they appear as the "name"
     _sub_labels = {'company name', 'full name', 'contact person'}
     
     if rest_of_line and len(rest_of_line) > 2:
         # If rest_of_line is a known sub-label, clear it to fall through to lines processing
         if rest_of_line.lower().strip('- ') in _sub_labels:
-            rest_of_line = ''  # Clear so elif lines: is taken
+            rest_of_line = ''
     
     if rest_of_line and len(rest_of_line) > 2:
         # If rest_of_line contains metadata like "INV. NO", ignore it as the name
@@ -3338,8 +3112,7 @@ def _extract_after_label(text: str, label_pattern: str, max_lines: int = 3) -> t
             address = ', '.join(lines[1:6]).strip() if len(lines) > 1 else None
         else:
             name = rest_of_line
-            # rest_of_line and lines[0] come from the same first line in 'after',
-            # so skip lines[0] (the name) to avoid duplicating name in address
+            # rest_of_line is lines[0] (the name): skip it to avoid duplicating the name in the address
             addr_lines = lines[1:] if lines and lines[0].strip() == rest_of_line.strip() else lines
             address = ', '.join(addr_lines[:5]).strip() if addr_lines else None
     elif lines:
@@ -3385,9 +3158,8 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
     text = raw_text
     # Strip markdown bold for easier parsing
     clean_text = re.sub(r'\*\*([^*]+)\*\*', r'\1', text)
-    low = clean_text.lower()
     
-    # ===== INVOICE NAME =====
+    # Invoice name
     if not invoice.invoiceName:
         for pat in [r'(?:^|\n)\s*#*\s*(COMMERCIAL\s+INVOICE(?:[ \t]+\w+)*)',
                     r'(?:^|\n)\s*#*\s*(PROFORMA\s+INVOICE)',
@@ -3399,9 +3171,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                 invoice.invoiceName = m.group(1).strip()
                 break
     
-    # ===== EARLY No: / DATE: EXTRACTION (standalone bold-label patterns) =====
-    # Handles: **No:** 096/NTB/2024 and **DATE:** AUG 11, 2024
-    # Note: clean_text already has **bold** markers stripped
+    # Early bold-label No:/DATE: (e.g. "No: 096/NTB/2024", "DATE: AUG 11, 2024"); bold is already stripped
     if not invoice.invoiceID:
         _m_no = re.search(r'(?:^|\n)\s*No\.?\s*:\s*([A-Z0-9][A-Za-z0-9\-/]{2,})', clean_text)
         if _m_no:
@@ -3418,8 +3188,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             if _mabbr in _months_tmp:
                 invoice.invoiceDate = f"{_m_date.group(2).zfill(2)}/{_months_tmp[_mabbr]}/{_m_date.group(3)}"
     
-    # ===== PIPE-TABLE HEADER: Vendor/Exporter | Invoice Number | Date of Shipment =====
-    # This handles case 36-style pipe tables where seller, ID, and date are in columns
+    # Pipe-table header "Vendor/Exporter | Invoice Number | Date of Shipment": seller, ID and date in columns
     _vendor_header_m = re.search(
         r'\|\s*(?:Vendor/Exporter|Exporter/Shipper|Shipper/Exporter|Exporter)\s*\|'
         r'\s*(?:Invoice\s*Number\s*:?|Invoice\s*No\.?\s*:?)\s*\|'
@@ -3432,13 +3201,10 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
         _vend_name = _vendor_header_m.group(1).strip().strip('*').strip()
         _vend_id = _vendor_header_m.group(2).strip().strip('*').strip()
         _vend_date = _vendor_header_m.group(3).strip().strip('*').strip()
-        # Extract seller name
         if _vend_name and len(_vend_name) > 2 and not invoice.sellerName:
             invoice.sellerName = _vend_name
-        # Extract invoice ID
         if _vend_id and re.search(r'\d', _vend_id) and not invoice.invoiceID:
             invoice.invoiceID = _vend_id
-        # Extract invoice date
         if _vend_date and len(_vend_date) >= 6 and not invoice.invoiceDate:
             _months_tmp = {'jan':'01','feb':'02','mar':'03','apr':'04','may':'05','jun':'06',
                            'jul':'07','aug':'08','sep':'09','oct':'10','nov':'11','dec':'12'}
@@ -3488,8 +3254,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             if _addr_parts:
                 invoice.sellerAddress = ', '.join(_addr_parts)
     
-    # ===== PIPE-TABLE: THE BENEFICIARY: | COMMERCIAL INVOICE NO & DATE: =====
-    # L/C trade format: col 0 = seller info, col 1+ = invoice metadata
+    # L/C pipe-table "THE BENEFICIARY: | COMMERCIAL INVOICE NO & DATE:": col 0 = seller, col 1+ = metadata
     _beneficiary_header_m = re.search(
         r'\|\s*(?:THE\s+)?BENEFICIARY(?:\s+NAME\s*(?:AND|&|and)?\s*ADDRESS)?\s*:?\s*\|'
         r'.*?INVOICE\s*(?:NO\.?|NUMBER)\s*(?:\||&|AND|and|\s)+\s*DATE\s*:?\s*\|',
@@ -3558,8 +3323,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             if not invoice.sellerAddress and len(_seller_parts) > 1:
                 invoice.sellerAddress = ', '.join(_seller_parts[1:])
     
-    # ===== L/C-STYLE NUMBERED-LABEL PIPE-TABLE EXTRACTOR =====
-    # Handles commercial invoices with numbered pipe-table format:
+    # L/C-style numbered-label pipe-table, e.g.:
     # | 1. Beneficiary / Exporter / Seller. | 5. No. & Date of Invoice. |
     # | ABC TRADING ... | MHS-PK/2024/06/CI | 12-Aug-2024 |
     _lc_lines = clean_text.split('\n')
@@ -3633,8 +3397,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             if _b_addr and len(_b_addr) > 5:
                 invoice.buyerAddress = _b_addr
 
-    # ===== THE APPLICANT: → buyer =====
-    # Support both pipe-table: "| Applicant: | FINE TECH INDUSTRIES |" and plain text
+    # THE APPLICANT: -> buyer (pipe-table or plain text)
     if not invoice.buyerName:
         # Try pipe-table format first: | Applicant: | NAME |
         _app_pipe_m = re.search(r'\|\s*(?:THE\s+)?APPLICANT\s*:\s*\|\s*([^|\n]+)\|', clean_text, re.I)
@@ -3655,13 +3418,11 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                     _apcells = [c.strip() for c in _aprow.split('|') if c.strip()]
                     if not _apcells:
                         continue
-                    # Stop at new labels
                     _first_low = _apcells[0].lower()
                     if any(k in _first_low for k in ['dated', 'date:', 'contract', 'shipped',
                                                       'from:', 'to:', 'quantity', 'description',
                                                       'bl no', 'lc no']):
                         break
-                    # Combine all cells for address
                     _addr_content = ', '.join(c for c in _apcells if c and len(c) > 2 and ':' not in c)
                     if _addr_content:
                         _app_addr_parts.append(_addr_content)
@@ -3691,7 +3452,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                     if len(_app_lines) > 1 and not invoice.buyerAddress:
                         invoice.buyerAddress = ', '.join(_app_lines[1:])
 
-    # ===== FOR ACCOUNT AND RISK OF MESSRS: → buyer =====
+    # "For account and risk of Messrs:" -> buyer
     if not invoice.buyerName:
         _messrs_m = re.search(r'[Ff]or\s+account\s+and\s+risk\s+of\s+[Mm]essrs\s*:\s*', clean_text)
         if _messrs_m:
@@ -3715,7 +3476,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                 if len(_messrs_lines) > 1 and not invoice.buyerAddress:
                     invoice.buyerAddress = ', '.join(_messrs_lines[1:])
     
-    # ===== SELLER =====
     # Generic skip words for extracted names
     _skip_names = {'name', 'address', 'phone', 'email', 'from', 'to', 'date',
                    'invoice', 'commercial invoice', 'proforma invoice',
@@ -3729,9 +3489,9 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
         v = val.lower().strip().rstrip(':')
         return v in _skip_names or v.endswith(' address') or v.startswith('city,')
     
-    # ===== SELLER =====
+    # Seller
     seller_patterns = [
-        # Case 4 style: regex must skip the | COMMERCIAL INVOICE | part
+        # Regex must skip the "| COMMERCIAL INVOICE |" cell
         r'THE SELLER\s*:\s*\|\s*([^|\n]+)',
         r'(?:THE[ \t]+SELLER|SHIP[ \t]+FROM|BILL[ \t]+FROM|EXPORTER)[ \t]*[:\n]',
         r'(?:^|\n)\s*(?:Seller|Exporter[ \t]+Details|Exporter[ \t]+Name|Sender/Exporter|Sender[ \t]+Name|Shipper/Exporter|Vendor/Exporter|Exporter/Shipper|Sender)[ \t]*[:\n]',
@@ -3748,8 +3508,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
         if m_exp:
             val = m_exp.group(1).strip().strip('*').strip()
             if val and not _is_skip_name(val) and len(val) > 3:
-                # The cell may contain "Company Address City Country" all in one
-                # Try to split: company name is before first digit (address usually has numbers)
+                # A cell may hold "Company Address City Country": the name ends before the first digit
                 _addr_split = re.search(r'^(.+?)\s+(\d+\s+.+)$', val)
                 if _addr_split:
                     invoice.sellerName = _addr_split.group(1).strip()
@@ -3914,8 +3673,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                                      'COMPANY LIMITED', 'JSC', 'JOINT STOCK COMPANY']
                 if any(_next_line.upper().endswith(s) for s in _company_suffixes):
                     invoice.sellerName = _next_line
-    # Fallback 5: Markdown heading (## CompanyName) after invoice title — but only if separated by blank line
-    # and the heading looks like a company name (not a single word like software name)
+    # Fallback 5: markdown "## CompanyName" after the invoice title, separated by a blank line and company-like
     if not invoice.sellerName:
         m = re.search(r'(?:COMMERCIAL\s+INVOICE|PROFORMA\s+INVOICE|TAX\s+INVOICE|INVOICE)[^\n]*\s*\n\s*\n\s*#+\s*(.+)', clean_text, re.I)
         if m:
@@ -3926,17 +3684,11 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                 if not any(tw in val.lower() for tw in _title_words):
                     invoice.sellerName = val
     
-    # Seller address fix: extract from ADDRESS label after SHIPPER/SELLER section
+    # Seller address from the ADDRESS row after SHIPPER/SELLER
     if not invoice.sellerAddress or invoice.sellerAddress.startswith('#') or invoice.sellerAddress.startswith('|'):
-        # Try finding address lines after SELLER/SHIPPER keywords
         m = re.search(r'(?:SELLER|SHIPPER)[^\n]*\n(?:[^\n]*\n){0,10}?[^\n]*ADDRESS\s*:[^\n]*\n\|\s*([^|]+)', clean_text, re.I)
         if not m:
-             # Case 4 specific: table format with rows:
-             # | THE SELLER: | COMMERCIAL INVOICE |
-             # |------------|---------------------|
-             # | COMPANY NAME | |
-             # | ADDRESS ROW | |
-             # Capture group 1 = company name row, group 2 = address row after separator
+             # Table layout: THE SELLER row, separator, company-name row, address row
              m = re.search(
                  r'THE SELLER[^\n]*\n'                    # THE SELLER line
                  r'\|[-\s|]+\|\s*\n'                      # skip separator row
@@ -3945,8 +3697,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                  clean_text, re.I
              )
         if m:
-            # group(1) is company name, group(2) is address
-            # Only use group(2) (address row) to avoid overwriting with company name
+            # Use only the address row (group 2) so the company name is not overwritten
             addr_val = m.group(2).strip() if m.lastindex >= 2 else m.group(m.lastindex).strip()
             # Reject separator-looking values (all dashes)
             if addr_val and len(addr_val) > 5 and not re.fullmatch(r'[-\s|]+', addr_val):
@@ -3961,9 +3712,9 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                         invoice.sellerName = name_cand
                 invoice.sellerAddress = addr_val
     
-    # ===== BUYER =====
+    # Buyer
     buyer_patterns = [
-        # Case 4 style: THE BUYER: | INV. NO.: |
+        # e.g. "THE BUYER: | INV. NO.: |"
         r'THE BUYER\s*:\s*\|\s*([^|\n]+)',
         r'(?:THE[ \t]+BUYER|CONSIGNED[ \t]+TO|SOLD[ \t]+TO|BILL[ \t]+TO)[ \t]*[:\n]',
         # Standalone "Buyer" — common in L/C trade invoices
@@ -3994,14 +3745,13 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             if m:
                 if m.groups():
                     val = m.group(1).strip()
-                    # Reject if value looks like an invoice header label (e.g. "INV. NO.:"), not a buyer name
-                    # Also reject "Country of Origin: XXX" values
+                    # Reject invoice header labels (e.g. "INV. NO.:") and "Country of Origin: XXX" values
                     if (val and val.lower().strip() not in _buyer_skip
                             and not _invoice_label_re.search(val)
                             and not _country_origin_re.match(val)):
                         invoice.buyerName = val
                     else:
-                        # Value was rejected (e.g. "INV. NO.:") — look at next pipe-table rows
+                        # Rejected value: read the buyer from the following pipe-table rows
                         # Pattern: | THE BUYER: | INV. NO.: | ... |\n| BuyerName | | |\n| Address | | |
                         _after_buyer = clean_text[m.end():]
                         _buyer_rows_name = None
@@ -4017,7 +3767,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                             if _bcells:
                                 _first = _bcells[0].strip()
                                 _fl = _first.lower()
-                                # Stop at section boundaries
                                 if any(k in _fl for k in ['description', 'total', 'qty', 'amount',
                                                            'unit price', 'h.s. code', 'item']):
                                     break
@@ -4144,7 +3893,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                                 break
                             continue
                         alow = aline.lower()
-                        # Stop at next label/section
                         if any(k in alow for k in ['commodity', 'contract', 'country', 'gross',
                                                      'container', 'port', 'b/l', 'delivery',
                                                      'description', 'invoice', '|',
@@ -4152,7 +3900,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                             break
                         # Stop at phone/fax/tel lines
                         if re.match(r'^(?:tel|fax|phone)', alow):
-                            # Extract phone
                             _ph = re.search(r'(?:tel|phone)\s*:\s*([\+\d][\d\s\-\(\)\.]{6,})', aline, re.I)
                             if _ph and not invoice.buyerPhoneNumber:
                                 invoice.buyerPhoneNumber = _ph.group(1).strip()
@@ -4169,7 +3916,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             val = m.group(1).strip().strip('*')
             if val and len(val) > 2 and val.lower().strip() not in _buyer_skip:
                 invoice.buyerName = val
-                # Also extract buyerAddress from following lines
                 if not invoice.buyerAddress:
                     rest = clean_text[m.end():]
                     addr_lines = []
@@ -4214,7 +3960,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                             invoice.buyerAddress = addr_val
                             break
     
-    # Buyer address fix: extract from ADDRESS label after BUYER section
+    # Buyer address from the ADDRESS row after the BUYER section
     if not invoice.buyerAddress or invoice.buyerAddress.startswith('|'):
         m = re.search(r'ADDRESS\s*[:\s]*\|\s*([^|]+)', clean_text, re.I)
         if m:
@@ -4243,7 +3989,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                         # Stop at section keywords or item table
                         if any(k in flow for k in ['#', 'item', 'description', 'total',
                                                      'invoice', 'email:', 'payment']):
-                            # Extract email if present
                             if 'email:' in flow:
                                 em = re.search(r'[\w.+-]+@[\w.-]+', first)
                                 if em and not invoice.buyerEmail:
@@ -4284,7 +4029,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             if re.match(r'^\d{1,2}\s+[A-Za-z]{3,},?\s+\d{4}$', val):
                 continue
             if not seller_found:
-                # Check if this is the seller block
                 if (val.lower().rstrip('.') == invoice.sellerName.lower().rstrip('.')
                         or invoice.sellerName.lower() in val.lower()):
                     seller_found = True
@@ -4292,7 +4036,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             # This is the first bold name after seller → buyer
             if len(val) > 2 and val.lower().strip() not in _buyer_skip:
                 invoice.buyerName = val
-                # Get address from next line
                 rest = clean_text[bm.end():]
                 lines_after = rest.strip().split('\n')
                 if lines_after and not invoice.buyerAddress:
@@ -4304,10 +4047,9 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                         invoice.buyerAddress = addr_line
                 break
     
-    # ===== INVOICE ID & DATE =====
+    # Invoice ID & date
     if not invoice.invoiceID or not invoice.invoiceDate:
-         # Generic pipe-table header extraction
-         # | INV. NO.: | INV250405 |
+         # Generic pipe-table header, e.g. "| INV. NO.: | INV250405 |"
          m_id = re.search(r'INV\.\s*NO\..*?\|\s*([^|]+)', clean_text, re.I)
          if m_id and not invoice.invoiceID:
              invoice.invoiceID = m_id.group(1).strip()
@@ -4315,7 +4057,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
          m_date = re.search(r'INV\.\s*DATE.*?\|\s*([^|]+)', clean_text, re.I)
          if m_date and not invoice.invoiceDate:
              raw_date = m_date.group(1).strip()
-             # Use date parser logic...
              invoice.invoiceDate = raw_date # Simplified for now, pre_parse_en_commercial will re-parse later
          
          # Pipe-table: "| Date | 2 Sep 2025 |" (exclude "Due Date", "Shipment Date", etc.)
@@ -4340,13 +4081,13 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                      elif re.match(r'\d{1,2}[/\-\.]\d{1,2}[/\-\.]\d{4}', raw_d):
                          invoice.invoiceDate = raw_d
     
-    # ===== INVOICE ID =====
+    # Invoice ID
     if not invoice.invoiceID:
         id_patterns = [
             # L/C trade: "No. & Date of Invoice\nS.W-2019043 Feb 14, 2019" (plain text)
             r'No\.?\s*(?:&|and)\s*Date\s+of\s+Invoice\s*\n\s*([A-Za-z0-9][\w\.\-/]+)',
             # L/C pipe-table: "| 5. No. & Date of Invoice. |\n|---|\n| ... | MHS-PK/2024/06/CI 12-Aug-2024 |"
-            # Extract ID from second cell — stops before space+date (e.g. "MHS-PK/2024/06/CI 12-Aug-2024" → "MHS-PK/2024/06/CI")
+            # ID is the second cell up to the date ("MHS-PK/2024/06/CI 12-Aug-2024" -> "MHS-PK/2024/06/CI")
             r'No\.?\s*(?:&|and)\s*Date\s+of\s+Invoice[^|\n]*\|[^\n]*\n(?:\|[-\s|]+\n)?\|[^|\n]*\|\s*([A-Za-z0-9][\w\-/]+)',
             r'(?<!PROFORMA )(?:INV\.?\s*NO\.?|Invoice\s*No\.?|Invoice\s*#|Invoice\s*Number)[:\s]*[#]?\s*([A-Za-z0-9][\w\-/]+(?:\s+\d{4})?)',
             r'(?:INVOICE\s*#)[:\s]*([\w\-/]+)',
@@ -4358,7 +4099,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             r'Invoice\s*Number\s*[:]*\s*\n\s*\n?\s*([A-Za-z0-9][\w\-/]+)',
             # "EXPORT REFERENCES (i.e., order no., invoice no.)\n2786"
             r'EXPORT\s+REFERENCES[^\n]*\n\s*([A-Za-z0-9][\w\-/]+)',
-            # "**Number:** INC 2025121" — standalone Number label (exclude Account Number, Phone Number, HS Number, Credit Number, etc.)
+            # "**Number:** INC 2025121" (not Account/Phone/HS/Credit Number)
             r'(?<!Account\s)(?<!Phone\s)(?<!Fax\s)(?<!Serial\s)(?<!Tracking\s)(?<!IncoDocs\s)(?<!Importer\s)(?<!Exporter\s)(?<!Order\s)(?<!Customer\s)(?<!Sales\s)(?<!CREDIT\s)(?<!Credit\s)(?<!HS )(?<![A-Za-z])Number\s*:\s*([A-Za-z0-9][\w \-/]{2,30})',
             # "My Reference: REF11421" or "Reference: INV-2024" (fallback, only after all specific patterns)
             r'(?:My\s+)?Reference\s*:\s*([A-Za-z][\w\-/]{3,30})',
@@ -4393,8 +4134,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                 if val and len(val) >= 1 and not re.fullmatch(r'\d{1,2}', val):
                     # Reject pure words, words with slashes like 'Shipper/Exporter'
                     clean_val = val.replace('/', '').replace('-', '').replace('.', '').replace(' ', '')
-                    # Reject HS-code-like pure-numeric values ONLY for generic "Number:" pattern
-                    # (EXPORT REFERENCES "2786", Export Invoice No "1892" are valid pure-number IDs)
+                    # Reject HS-code-like pure numbers only for the generic "Number:" pattern
                     _is_pure_numeric = re.fullmatch(r'[\d\.]+', val)
                     _pat_is_number_label = 'Number' in pat and 'REFERENCES' not in pat and 'Invoice' not in pat
                     if (val.lower() not in _bad_ids
@@ -4404,7 +4144,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                         invoice.invoiceID = val
                         break
     
-    # ===== INVOICE DATE =====
+    # Invoice date
     if not invoice.invoiceDate:
         # Vietnamese fallback: Ngày DD tháng MM năm YYYY (also handles 20...21... split year)
         m_vn = re.search(r"Ngày.*?(\d{1,2}).*?tháng.*?(\d{1,2}).*?năm.*?(\d{2,4})[\.\s]*(\d{0,2})", clean_text, re.I)
@@ -4423,26 +4163,22 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                   'january': '01', 'february': '02', 'march': '03', 'april': '04',
                   'june': '06', 'july': '07', 'august': '08', 'september': '09',
                   'october': '10', 'november': '11', 'december': '12'}
-        # Strip L/C metadata lines that carry dates we do NOT want (ISSUING DATE, CREDIT NUMBER line, etc.)
-        # to avoid false positive matches by generic date patterns
+        # Strip L/C metadata lines with unwanted dates (ISSUING DATE, CREDIT NUMBER, ...)
         _date_clean_text = re.sub(
             r'(?:ISSUING|VALIDITY|EXPIRY|CREDIT|SHIPMENT)\s+(?:DATE|NUMBER)[^|\n]*',
             '', clean_text, flags=re.I
         )
-        # Also strip "DATE:" inside pipe-table cells — these are L/C / contract dates, not invoice dates
-        # e.g. "| | DATE: 30-Apr-2024 | TERMS OF PRICE ... |"
+        # Strip "DATE:" inside pipe cells (L/C or contract dates), e.g. "| | DATE: 30-Apr-2024 |"
         _date_clean_text = re.sub(
             r'\|\s*DATE\s*:\s*[^|\n]+\|',
             '| |', _date_clean_text, flags=re.I
         )
-        # Strip "DATED month day, year" or "DATED DD-Mon-YYYY" or "DATED DD.MM.YYYY" references (proforma/L/C dates)
-        # e.g. "DATED JUNE 28, 2024", "DATED 22.03.2024", "dated 14.03.2024"
+        # Strip "DATED ..." references (proforma/L-C dates), e.g. "DATED JUNE 28, 2024", "dated 14.03.2024"
         _date_clean_text = re.sub(
             r'DATED\s+(?:[A-Za-z]+\s+\d{1,2},?\s+\d{4}|\d{1,2}[\s\-][A-Za-z]+[\s\-]\d{4}|\d{1,2}[./\-]\d{1,2}[./\-]\d{4})',
             '', _date_clean_text, flags=re.I
         )
-        # Strip standalone dates inside pipe-table cells (shipment dates, etc.)
-        # e.g. "| 12-Jun-2024 |" or "| 26 Jul 2024 |"
+        # Strip standalone dates in pipe cells (shipment dates), e.g. "| 12-Jun-2024 |"
         _date_clean_text = re.sub(
             r'\|\s*\d{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]*\d{4}\s*\|',
             '| |', _date_clean_text, flags=re.I
@@ -4467,7 +4203,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             # "Date: 2025-12-01"
             (r'(?<!ISSUING )(?<!VALIDITY )(?<!EXPIRY )(?<!CREDIT )(?<!SHIPMENT )(?:INV\.?\s*)?DATE\s*[:\s]+(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})', 'ymd'),
             # DD.MM.YYYY format (European): "24.03.2025" or "12.2.2022"
-            # Use negative lookbehind context: reject when part of "ISSUING DATE: DD.MM.YYYY" or similar L/C metadata
+            # Reject when part of L/C metadata like "ISSUING DATE: DD.MM.YYYY"
             (r'(?<!ISSUING DATE: )(?<!CREDIT DATE: )(?<!VALIDITY: )(\d{1,2})\.(\d{1,2})\.(\d{4})', 'dmy_dot'),
             # "10 Jan 2018" or "12-Aug-2024" pattern (space or hyphen separated)
             (r'(\d{1,2})[\s\-]+(\w{3,9})[\s\-,]+(\d{4})', 'dmy_name'),
@@ -4482,7 +4218,6 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                     if fmt == 'dmy_name' or fmt == 'dmy_name_ord':
                         day = m.group(1).zfill(2)
                         month_name = m.group(2).lower().rstrip('.,')
-                        # Strip ordinal suffixes
                         month_name = re.sub(r'(st|nd|rd|th)$', '', month_name)
                         year = m.group(3)
                         if len(year) == 2:
@@ -4516,7 +4251,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                 if invoice.invoiceDate:
                     break
     
-    # ===== CURRENCY =====
+    # Currency
     if not invoice.currency:
         # Check for EUR in table headers (e.g. "Value in EUR") before $->USD fallback
         if re.search(r'(?:Value|Amount|Price|Total)\s+(?:in\s+)?EUR\b', clean_text, re.I) or re.search(r'\bEUR\s*[\d\.\,]+', clean_text, re.I) or '€' in clean_text:
@@ -4524,9 +4259,9 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
         elif 'USD' in clean_text or '$' in clean_text or re.search(r'U\.?S\.?\s+EXPORT', clean_text, re.I):
             invoice.currency = 'USD'
     
-    # ===== TOTAL AMOUNT (EN patterns) =====
-    # Special handling for Grand Total on separate line with multiple numbers below
-    # e.g. "GRAND TOTAL\n24,522 4,087 23,789.50 58,684.13" — last number is the Amount
+    # Total amount (EN patterns)
+    # Grand Total with several numbers on the next line: the last one is the amount
+    # e.g. "GRAND TOTAL\n24,522 4,087 23,789.50 58,684.13"
     if not invoice.totalAmount:
         _grand_m = re.search(
             r'(?:Grand\s+Total|Total\s+Invoice\s*Value|Total\s+Net\s+Value)\s*\n([^\n]+)',
@@ -4569,8 +4304,8 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
                     invoice.totalAmount = val
                     break
     
-    # ===== TAX/SUBTOTAL (EN patterns) =====
-    # SPECIAL: Stacked labels pattern — labels on separate lines, values on separate lines
+    # Tax/subtotal (EN patterns)
+    # Stacked labels followed by stacked values
     # e.g. "Invoice Subtotal\nTax Rate\nSales Tax\n\nGBP 29,545\n10%\nGBP 2,954"
     if not invoice.preTaxPrice or not invoice.taxAmount:
         m_stacked = re.search(
@@ -4604,7 +4339,7 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
     
     if not invoice.preTaxPrice:
         # "Subtotal: $2,350" or "Sub Total: 44,780" or "Invoice Subtotal: GBP 29,545"
-        # Tighten: use separator to allow pipe tables like "| Subtotal | $21,775 |"
+        # Separator also allows pipe tables like "| Subtotal | $21,775 |"
         m = re.search(r'(?:Sub\s*total|Invoice\s+Subtotal|Total\s+HT|Total\s+Ex\s+Tax)(?:\s*\([^)]*\))?[:\s|]{1,10}[A-Za-z]{0,3}\s?[$£€]?\s?([\d,\.]+)', clean_text, re.I)
         if m:
             val = safe_parse_float(m.group(1))
@@ -4627,23 +4362,23 @@ def pre_parse_en_commercial(raw_text: str, invoice: Invoice):
             if val and val > 0:
                 invoice.taxAmount = val
 
-    # ===== TAX AMOUNT FALLBACK: Calculate from preTaxPrice * taxPercent =====
+    # Tax amount fallback: preTaxPrice * taxPercent
     if not invoice.taxAmount and invoice.preTaxPrice and invoice.taxPercent:
         _tax_pct_val = re.search(r'([\d.]+)', invoice.taxPercent)
         if _tax_pct_val:
             invoice.taxAmount = round(invoice.preTaxPrice * float(_tax_pct_val.group(1)) / 100, 2)
 
-    # ===== TOTAL FALLBACK: Subtotal + Tax when no explicit Total =====
+    # Total fallback: subtotal + tax when no explicit total
     if not invoice.totalAmount and invoice.preTaxPrice:
         tax = invoice.taxAmount or 0
         invoice.totalAmount = invoice.preTaxPrice + tax
 
 
-# Hàm gọi trong API_server.py
+# Entry point used by the invoice service (regex fallback)
 def parse_invoice_block_based(raw_text: str) -> Invoice:
     invoice = Invoice()
 
-    # ===== EN COMMERCIAL INVOICE PRE-PARSER (runs first, VN-safe) =====
+    # EN commercial invoice pre-parser (runs first, VN-safe)
     pre_parse_en_commercial(raw_text, invoice)
 
     lines = clean_lines(raw_text)
@@ -4655,9 +4390,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
     parse_table(blocks["table"], invoice)
     parse_total(blocks["total"], invoice)
     
-    # ===== Vietnamese date fallback =====
-    # When date line (Ngày...tháng...năm) ends up outside header block (e.g., buyer block
-    # due to keyword routing like "Liên 2 Giao cho người mua"), parse_header misses it.
+    # Vietnamese date fallback when the date line lands outside the header block (e.g. after "Liên 2 Giao cho người mua")
     if not invoice.invoiceDate:
         _text_for_date = raw_text.split('--- ZOOM TEXT ---')[0]
         _clean_date = re.sub(r'\*\*([^*]+)\*\*', r'\1', _text_for_date)
@@ -4673,14 +4406,12 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             if _m_vn2:
                 invoice.invoiceDate = f"{_m_vn2.group(1).zfill(2)}/{_m_vn2.group(2).zfill(2)}/{_m_vn2.group(3)}"
     
-    # Deduction-based total: if a pipe-table row with "DEDUCTION" exists,
-    # the last monetary value is the net payable total
+    # DEDUCTION row: its last monetary value is the net payable total
     _deduction_text = raw_text.split('--- ZOOM TEXT ---')[0]
     _deduction_m = re.search(r'\|\s*DEDUCTION\b[^|]*\|([^|]*\|)+', _deduction_text, re.I)
     if _deduction_m:
         _ded_line = _deduction_m.group(0)
         _ded_cells = [c.strip() for c in _ded_line.split('|') if c.strip()]
-        # Get the last monetary value from the last cell
         if _ded_cells:
             _last_cell = _ded_cells[-1]
             _ded_amt = re.search(r'([\d,.]+)', _last_cell)
@@ -4688,9 +4419,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                 _ded_val = safe_parse_float(_ded_amt.group(1))
                 if _ded_val and _ded_val > 0:
                     invoice.totalAmount = _ded_val
-    # Fallback: if itemList is empty after block-based parsing,
-    # try parsing items from the FULL raw text (handles cases where
-    # items end up in total/header blocks due to keyword routing)
+    # No items from blocks: parse the full raw text (items may be routed to total/header blocks)
     if not invoice.itemList:
         from src.parsers.invoice_table_parser import parse_items_from_table
         # Only scan text before ZOOM TEXT marker to avoid duplicates
@@ -4725,7 +4454,6 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                 _price_vals.append(re.sub(r'[^\d.,]', '', stripped))
             elif any(k in _section_header for k in ['amount', 'am count']):
                 _amt_vals.append(re.sub(r'[^\d.,]', '', stripped))
-        # Build items from parallel arrays
         if _desc_vals or _qty_vals or _price_vals or _amt_vals:
             n = max(len(_desc_vals), len(_qty_vals), len(_price_vals), len(_amt_vals))
             items = []
@@ -4810,7 +4538,6 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
     if not invoice.itemList:
         from src.schemas.invoice import InvoiceItem
         text_for_items = raw_text.split('--- ZOOM TEXT ---')[0]
-        # Extract bold-labeled blocks
         _desc_m = re.search(r'\*\*Description\s+of\s+Goods\*\*\s*\n(.*?)(?=\n\s*\*\*|\n\s*---|\n\s*$)', text_for_items, re.I | re.S)
         _qty_m = re.search(r'\*\*(?:Unit\s+)?Quantity\*\*\s*\n(.*?)(?=\n\s*\*\*|\n\s*---|\n\s*$)', text_for_items, re.I | re.S)
         _price_m = re.search(r'\*\*(?:Unit\s+(?:Type|Price)|Price)\*\*\s*\n(.*?)(?=\n\s*\*\*|\n\s*---|\n\s*$)', text_for_items, re.I | re.S)
@@ -4822,14 +4549,12 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             if _desc and len(_desc) > 2:
                 item = InvoiceItem()
                 item.productName = _desc
-                # Extract quantity
                 if _qty_m:
                     _qty_text = _qty_m.group(1).strip()
                     _qm = re.search(r'([\d,]+(?:\.\d+)?)\s*', _qty_text)
                     if _qm:
                         try: item.quantity = safe_parse_float(_qm.group(1))
                         except: pass
-                # Extract price
                 if _price_m:
                     _price_text = _price_m.group(1).strip()
                     # Price may be on second line (first line is "Price" label)
@@ -4840,7 +4565,6 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                             try: item.unitPrice = safe_parse_float(_pm.group(1))
                             except: pass
                             break
-                # Extract amount
                 if _amount_m:
                     _amt_text = _amount_m.group(1).strip()
                     _am = re.search(r'[\$]?\s*([\d,]+\.\d+)', _amt_text)
@@ -4851,7 +4575,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                     item.amount = item.quantity * item.unitPrice
                 invoice.itemList = [item]
 
-    # Fallback 5: Pipe-table rows with description + amount  
+    # Fallback 5: Pipe-table rows with description + amount
     # e.g. "| DESCRIPTION | qty | price | (amount) |"
     if not invoice.itemList:
         from src.schemas.invoice import InvoiceItem
@@ -4876,7 +4600,6 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             # Skip separator rows and metadata rows
             if all(c in ('-', ':', ' ', '|') for c in _first):
                 continue
-            # Extract amount from last cells  
             _amt = None
             for _c in reversed(_cells[1:]):
                 _am = re.search(r'[\$]?\s*([\d,]+\.[\d]+)', _c)
@@ -4891,7 +4614,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         if _pipe_items:
             invoice.itemList = _pipe_items
 
-    # Change 4: invoiceName fallback — if still missing after block parsing
+    # invoiceName fallback if still missing after block parsing
     if not invoice.invoiceName:
         _m_invname = re.search(r'(?:HÓA ĐƠN\s+GIÁ TRỊ GIA TĂNG|HÓA ĐƠN\s+BÁN HÀNG)', raw_text, re.I)
         if _m_invname:
@@ -4906,10 +4629,10 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                 if _m_inv_standalone:
                     invoice.invoiceName = _m_inv_standalone.group(1).strip()
 
-    # Fallback: scan toàn bộ raw text cho các trường còn thiếu
+    # Raw-text fallbacks for fields still missing
     parse_global_fields(raw_text, invoice)
     
-    # ---- BUYER FALLBACK: second **BoldName** block after seller ----
+    # Buyer fallback: second **BoldName** block after seller
     if not invoice.buyerName and invoice.sellerName and _is_en_invoice(raw_text):
         _buyer_skip_labels = {'terms of sale', 'terms of payment', 'terms', 'notes',
                               'invoice number', 'date', 'due', 'description',
@@ -4939,7 +4662,6 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                 continue
             if len(val) > 2 and val.lower().strip() not in _buyer_skip_names:
                 invoice.buyerName = val
-                # Get address from next line
                 rest = raw_text[bm.end():]
                 lines_after = rest.strip().split('\n')
                 if lines_after and not invoice.buyerAddress:
@@ -4951,16 +4673,14 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                         invoice.buyerAddress = addr_line
                 break
     
-    # ---- BUYER FALLBACK: second text block before invoice header ----
+    # Buyer fallback: second text block before the invoice header
     # Pattern: SellerBlock\n\nBuyerBlock\n\n# INVOICE
     if not invoice.buyerName and invoice.sellerName and _is_en_invoice(raw_text):
         # Only search in text before ZOOM TEXT section
         _text_for_buyer = raw_text.split('--- ZOOM TEXT ---')[0]
-        # Find the invoice title position
         _inv_title_m = re.search(r'^[^\S\n]*#*[^\S\n]*(?:COMMERCIAL\s+)?(?:PRO\s*FORMA\s+)?INVOICE', _text_for_buyer, re.I | re.M)
         if _inv_title_m:
             pre_header_text = _text_for_buyer[:_inv_title_m.start()].strip()
-            # Split into blocks by blank lines or ---
             _blocks = re.split(r'\n\s*\n|\n---\n', pre_header_text)
             _blocks = [b.strip() for b in _blocks if b.strip()]
             # If we have at least 2 blocks, the last one before the header is the buyer
@@ -4970,9 +4690,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                 if buyer_lines:
                     # First line = buyer name, rest = address
                     bname = buyer_lines[0]
-                    # Strip markdown bold markers
                     bname = re.sub(r'\*\*([^*]+)\*\*', r'\1', bname).strip()
-                    # Reject if it looks like invoice metadata
                     _meta_labels = [
                         r'^(?:Invoice|Order|Purchase)\s*(?:No|Number|#)',
                         r'^(?:Invoice|P\.?O\.?)\s*(?:No|Number)',
@@ -4985,34 +4703,29 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                         if len(buyer_lines) > 1 and not invoice.buyerAddress:
                             invoice.buyerAddress = ', '.join(buyer_lines[1:])
     
-    # ---- POST-PROCESS: Clean markdown/table garbage from string fields ----
+    # Post-process: strip markdown/table garbage from string fields
     _clean_fields = ['sellerName', 'sellerAddress', 'buyerName', 'buyerAddress']
     for field in _clean_fields:
         val = getattr(invoice, field, None)
         if not val:
             continue
-        # Strip markdown headers
         cleaned = re.sub(r'^[#]+\s*', '', val).strip()
-        # Strip markdown bold
         cleaned = re.sub(r'\*\*([^*]+)\*\*', r'\1', cleaned)
         # Reject pure table lines (|...|) but keep partial pipe content
         if re.fullmatch(r'\|[^|]*\|(?:\s*\|[^|]*\|)*', cleaned):
-            # Extract first non-empty cell
             cells = [c.strip() for c in cleaned.split('|') if c.strip()]
             if cells and len(cells[0]) > 3:
                 cleaned = cells[0]
             else:
                 setattr(invoice, field, None)
                 continue
-        # Remove leading pipe
         if cleaned.startswith('|'):
             cleaned = cleaned.lstrip('|').strip()
-        # Remove trailing pipe
         if cleaned.endswith('|'):
             cleaned = cleaned.rstrip('|').strip()
         setattr(invoice, field, cleaned if cleaned else None)
     
-    # ---- POST-PROCESS: Reject label-like values in buyer/seller fields ----
+    # Post-process: reject label-like values in buyer/seller fields
     _label_reject_patterns = re.compile(
         r'^(?:Country\s+of\s+(?:Origin|Manufacture|Destination)|'
         r'Gross\s+Weight|Net\s+Weight|Transportation|'
@@ -5024,15 +4737,13 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         if _lv and _label_reject_patterns.match(_lv):
             setattr(invoice, _lf, None)
     
-    # ---- POST-PROCESS: Split name when it contains embedded address ----
+    # Post-process: split an embedded address out of the name
     # e.g. "ABC Company Ltd. 456 Industrial Ave. City, State 67890" → name only
     for name_field, addr_field in [('buyerName', 'buyerAddress'), ('sellerName', 'sellerAddress')]:
         name_val = getattr(invoice, name_field, None)
         if name_val:
-            # Look for house number pattern in the middle of the name
             m_addr = re.search(r'[.\s]\s*(\d{2,})\s+(?:[A-Z][a-z]+\s+)?(?:St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Lane|Dr|Drive|Way|Place|Pl)\b', name_val, re.I)
             if m_addr and m_addr.start() > 3:
-                # Split: before = name, from match = address
                 new_name = name_val[:m_addr.start()].strip().rstrip('.,')
                 new_addr = name_val[m_addr.start():].strip().lstrip('., ')
                 if new_name and len(new_name) > 2 and new_addr:
@@ -5040,7 +4751,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                     if not getattr(invoice, addr_field, None):
                         setattr(invoice, addr_field, new_addr)
     
-    # ---- POST-PROCESS: Clean template labels from addresses ----
+    # Post-process: strip template labels from addresses
     _addr_template_labels = [
         r'City,?\s*State,?\s*(?:Postal\s*Code|Zip(?:\s*Code)?)\s*:?',
         r'(?:^|,\s*)Country\s*:(?:\s*,)?',
@@ -5055,22 +4766,21 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             cleaned_addr = addr
             for tpl in _addr_template_labels:
                 cleaned_addr = re.sub(tpl, '', cleaned_addr, flags=re.I).strip()
-            # Clean redundant commas and whitespace
             cleaned_addr = re.sub(r',\s*,', ',', cleaned_addr)
             cleaned_addr = re.sub(r'^\s*,\s*', '', cleaned_addr)
             cleaned_addr = re.sub(r'\s*,\s*$', '', cleaned_addr)
             cleaned_addr = re.sub(r'\s{2,}', ' ', cleaned_addr).strip()
             setattr(invoice, addr_field, cleaned_addr if cleaned_addr else None)
     
-    # ---- Validate invoiceDate format (dd/mm/yyyy) ----
+    # Validate invoiceDate format (dd/mm/yyyy)
     if invoice.invoiceDate:
         _date_parts = re.match(r'^(\d{1,2})/(\d{1,2})/(\d{4})$', invoice.invoiceDate)
         if _date_parts:
             _dd, _mm, _yyyy = int(_date_parts.group(1)), int(_date_parts.group(2)), int(_date_parts.group(3))
             if _dd < 1 or _dd > 31 or _mm < 1 or _mm > 12 or _yyyy < 1900 or _yyyy > 2100:
-                invoice.invoiceDate = None  # Invalid date
+                invoice.invoiceDate = None
     
-    # ---- Reject garbage addresses ----
+    # Reject garbage addresses
     _garbage_addr_patterns = [
         r'^-{2,}$',         # just dashes "---"
         r'^-{2,}\s*$',      # dashes with whitespace
@@ -5082,7 +4792,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         if addr and any(re.search(p, addr, re.I) for p in _garbage_addr_patterns):
             setattr(invoice, addr_field, None)
     
-    # ---- Reject garbage buyer/seller names ----
+    # Reject garbage buyer/seller names
     _garbage_name_patterns = [
         r'^bill\s+to\s+information$',
         r'^send\s+payment\s+to$',
@@ -5117,7 +4827,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                 if _addr_is_meta or _addr_is_code:
                     setattr(invoice, addr_field, None)
     
-    # ---- VN BUYER NAME FALLBACK: "Họ tên người mua hàng: NAME" ----
+    # VN buyer name fallback: "Họ tên người mua hàng: NAME"
     if not invoice.buyerName:
         _text_before_zoom = raw_text.split('--- ZOOM TEXT ---')[0]
         _clean_bfz = re.sub(r'\*\*([^*]+)\*\*', r'\1', _text_before_zoom)
@@ -5128,7 +4838,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             if _bname and not re.match(r'^[.\s]+$', _bname) and len(_bname) > 2:
                 invoice.buyerName = _bname
 
-    # ---- BUYER FALLBACK: "CLIENT DETAILS" / "Client:" section (runs after garbage rejection) ----
+    # Buyer fallback: "CLIENT DETAILS" / "Client:" section (after garbage rejection)
     if not invoice.buyerName and _is_en_invoice(raw_text):
         _text_before_zoom = raw_text.split('--- ZOOM TEXT ---')[0]
         _clean_bfz = re.sub(r'\*\*([^*]+)\*\*', r'\1', _text_before_zoom)
@@ -5148,9 +4858,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         pm = re.sub(r'^[-*]\s+', '', pm).strip()
         invoice.paymentMethod = pm if pm else None
     
-    # ---- POST-PROCESS: Fix OCR-truncated seller names ----
-    # If a longer company name appears in the text that ends with the current sellerName,
-    # use the longer version (OCR sometimes drops leading characters)
+    # Post-process: restore OCR-truncated seller names (OCR may drop leading characters)
     if invoice.sellerName and raw_text:
         sn = invoice.sellerName.strip()
         # Look for **CompanyName** or standalone company name in text (single line only)
@@ -5169,10 +4877,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                     invoice.sellerName = candidate
                     break
     
-    # ---- FILTER GARBAGE ITEMS FROM itemList ----
-    # Remove items that have:
-    # 1. No quantity AND no unitPrice AND no amount (all 3 null)
-    # 2. Suspicious/placeholder keywords in productName
+    # Filter garbage items: no numeric fields, placeholder keywords, metadata or summary rows
     GARBAGE_KEYWORDS = [
         "thời điểm", "thuế suất", "tổng cộng", "cộng tiền", "thành tiền trước thuế",
         "không kê khai", "không chịu thuế", "tiền thuế", "số tiền viết bằng chữ",
@@ -5196,15 +4901,12 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
     if invoice.itemList:
         cleaned_items = []
         for item in invoice.itemList:
-            # Check if all numeric fields are null
             has_no_data = (item.quantity is None and item.unitPrice is None and item.amount is None)
             _has_full_data = (item.quantity is not None and item.unitPrice is not None and item.amount is not None)
             
-            # Check for garbage keywords
             name_lower = (item.productName or "").lower()
             has_garbage_keyword = any(kw in name_lower for kw in GARBAGE_KEYWORDS) and not _has_full_data
             
-            # Check if productName is just a currency code (e.g. "USD" from pipe table)
             is_currency = name_lower.strip() in CURRENCY_CODES
             
             # Check for summary/total rows (e.g., "Sub Total", "-", blank name)
@@ -5219,9 +4921,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                 is_delivery_total
             )
             
-            # Filter purely numeric short names (metadata from footer tables)
-            # BUT keep items that have all numeric data (qty, price, amount) — these are valid items
-            # where productName is just the row number (e.g. Item# column: "1", "2", "16")
+            # Drop short numeric names (footer metadata) unless qty, price and amount are all set (row-number names)
             is_numeric_name = (name_stripped.replace('.', '').replace(',', '').isdigit()
                               and len(name_stripped) <= 5
                               and not _has_full_data)
@@ -5234,16 +4934,14 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             # Filter absurdly large amounts (likely parsing errors)
             is_absurd_amount = (item.amount is not None and abs(item.amount) > 1e12)
             
-            # Skip if garbage
             if has_no_data or has_garbage_keyword or is_currency or is_summary_row or is_numeric_name or is_absurd_amount or is_shipping_mode:
-                # print(f"DEBUG: Skipping garbage item: {item.productName}")
                 continue
             
             cleaned_items.append(item)
         
         invoice.itemList = cleaned_items
     
-    # ---- DEDUPLICATE itemList (handles OCR double-table issue) ----
+    # Deduplicate itemList (OCR double-table issue)
     if invoice.itemList and len(invoice.itemList) >= 4:
         n = len(invoice.itemList)
         # Check if list is exactly doubled (first half == second half by qty+amount)
@@ -5260,29 +4958,12 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             if is_dup:
                 invoice.itemList = first_half
 
-    # NOTE: HS CODE (mã thuế hải quan) từ metadata ngoài bảng không được gán vào productCode.
-    # Nếu HS code có trong cột item table, invoice_table_parser xử lý qua header map "hs code" → "code" → productCode.
-    # ---- APPLY HS CODE TO ITEMS (from raw text) ----
-    # L/C invoices often have "HS NUMBER : 2836.50.90" outside the items table
+    # HS codes outside the items table are intentionally not assigned to productCode;
+    # in-table HS codes are mapped by invoice_table_parser ("hs code" -> productCode).
 
-    # if invoice.itemList:
-    #     _hs_code = None
-    #     _hs_m = re.search(r'(?:HS\s*(?:NUMBER|CODE|NO\.?))\s*:\s*([0-9][0-9\.]+)', raw_text, re.I)
-    #     if _hs_m:
-    #         _hs_code = _hs_m.group(1).strip().rstrip('.')
-    #     if _hs_code:
-    #         for item in invoice.itemList:
-    #             if not item.productCode:
-    #                 item.productCode = _hs_code
-    
-
-    # FINAL FALLBACK: "Max Number Strategy"
-    # If totalAmount is missing or suspiciously equal to Tax Amount (e.g. 79400 vs 794000)
-    # Check max number in raw text (or key blocks)
-    # User insight: "The largest number in the table will definitely be totalAmount"
+    # Final fallback: max-number strategy when totalAmount is missing or suspicious (e.g. equals the tax amount)
     if not invoice.totalAmount or (invoice.taxAmount and invoice.totalAmount <= invoice.taxAmount * 1.5):
         all_nums = []
-        # Scan table and total blocks for numbers
         scan_lines = blocks["table"] + blocks["total"]
         
         # Also get numbers from header to EXCLUDE them (like invoiceID)
@@ -5315,16 +4996,14 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             if re.search(r'\b\d{4}\.\d{2}\.\d{2}\b', line):
                 continue
             
-            # Skip phone-number format lines: XX.XX.XX.XX.XX (e.g. "02.35.23.19.35")
-            # These have 4+ dot-separated 2-digit groups
+            # Skip phone-number lines XX.XX.XX.XX.XX (e.g. "02.35.23.19.35")
             if re.search(r'\b\d{2}\.\d{2}\.\d{2}\.\d{2}', line):
                 continue
             
             nums = re.findall(r'[\d\.\,]+', line)
             for n in nums:
                 val = safe_parse_float(n)
-                # Filter: > 1000 (minimum amount)
-                # Lower limit for non-VN invoices to avoid phone numbers/long IDs
+                # Amount must exceed 1000; lower upper bound for EN invoices avoids phone numbers/long IDs
                 upper_limit = 10_000_000 if _is_en_invoice(raw_text) else 100_000_000_000
                 if val and val > 1000 and val < upper_limit:
                     # Exclude if it matches a header number or the invoiceID digits
@@ -5352,14 +5031,12 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                         break
             
             if not is_quantity and (not word_val or abs(max_val - word_val) < 10):
-                # Also validate against item amounts — if max_val is much larger
-                # than item sum, it's likely a non-financial number (MARKS/NOS, etc.)
+                # Max far exceeds the item sum: likely a non-financial number (MARKS/NOS, ...)
                 _item_sum_ok = True
                 if invoice.itemList:
                     _isum = sum(it.amount or 0 for it in invoice.itemList)
                     if _isum > 0 and max_val > _isum * 2:
                         _item_sum_ok = False
-                        # Use item sum as totalAmount fallback
                         if not invoice.totalAmount:
                             invoice.totalAmount = _isum
                 if _item_sum_ok and max_val > (invoice.totalAmount or 0):
@@ -5370,23 +5047,21 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         if 1900 <= invoice.totalAmount <= 2100:
             invoice.totalAmount = None
 
-    # FINAL ITEM-SUM FALLBACK: if totalAmount is still missing, use sum of item amounts
+    # Final item-sum fallback when totalAmount is still missing
     if not invoice.totalAmount and invoice.itemList:
         _item_total = sum(it.amount or 0 for it in invoice.itemList)
         if _item_total > 0:
             invoice.totalAmount = _item_total
     
-    # FIX: if totalAmount matches a single item's amount but item sum is different and we have 2+ items
+    # totalAmount equals a single item amount while 2+ items sum differently: use the sum
     if invoice.totalAmount and invoice.itemList and len(invoice.itemList) >= 2:
         _item_total = sum(it.amount or 0 for it in invoice.itemList)
         if _item_total > 0 and _item_total != invoice.totalAmount:
-            # Check if current totalAmount equals one of the item amounts
             _item_amounts = [it.amount for it in invoice.itemList if it.amount]
             if invoice.totalAmount in _item_amounts and _item_total > invoice.totalAmount:
                 invoice.totalAmount = _item_total
 
-    # AUTHORITATIVE TOTAL: scan raw text for "Invoice Total" with currency amount
-    # This overrides non-monetary "totals" like "Consignment Total: 556" (item count)
+    # Authoritative "Invoice Total" with currency amount overrides non-monetary totals (e.g. "Consignment Total: 556")
     _text_for_total = raw_text.split('--- ZOOM TEXT ---')[0]
     _invoice_total_m = re.search(
         r'(?:Invoice\s+Total|Grand\s+Total|Total\s+Amount\s+Due|Amount\s+Due|Balance\s+Due)'
@@ -5415,11 +5090,9 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         _en_word_val = english_words_to_number(invoice.invoiceTotalInWord)
         if _en_word_val > 0:
             if not invoice.totalAmount:
-                # totalAmount is missing — use word value
                 invoice.totalAmount = _en_word_val
             elif (invoice.totalAmount < _en_word_val * 0.5) or (invoice.totalAmount > _en_word_val * 1.5):
-                # Current totalAmount differs significantly from words value.
-                # Validate: if current totalAmount matches item sum, trust the numeric total
+                # Total differs from the words value: trust the numeric total if it matches the item sum
                 _item_sum_for_word_check = sum(it.amount or 0 for it in (invoice.itemList or []))
                 _total_matches_items = (_item_sum_for_word_check > 0 and
                                         abs(invoice.totalAmount - _item_sum_for_word_check) < (_item_sum_for_word_check * 0.05) + 10)
@@ -5434,7 +5107,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         else:
             invoice.invoiceTotalInWord = number_to_english_words(invoice.totalAmount)
 
-    # INDIAN GST TAX FALLBACK: extract CGST/SGST/IGST tax from pipe tables
+    # Indian GST fallback: CGST/SGST/IGST tax from pipe tables
     if not invoice.taxAmount:
         _gst_amounts = []
         _gst_percent = None
@@ -5448,25 +5121,17 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         if _gst_amounts:
             invoice.taxAmount = sum(_gst_amounts)
             if _gst_percent and not invoice.taxPercent:
-                # Total GST% = individual rate × number of tax components
-                # e.g., 9% CGST + 9% SGST = 18% total
+                # Total GST% = rate x number of components (e.g. 9% CGST + 9% SGST = 18%)
                 invoice.taxPercent = str(_gst_percent * len(_gst_amounts)) + '%'
 
-    # FINAL CONSISTENCY CHECK: PreTax + Tax = Total
-    # If we have all 3 but they don't add up, try to find a consistent pair
+    # Final consistency check: PreTax + Tax = Total; if not, look for a consistent pair
     if invoice.totalAmount:
         total = invoice.totalAmount
         pre = invoice.preTaxPrice
         tax = invoice.taxAmount
         
-        # Scenario 1: Pre + Tax != Total, but maybe one of them is wrong?
         if pre and tax and abs(pre + tax - total) > (total * 0.01) + 10:
-            # Check if any other numbers in the block make it consistent
-            # Or if pre and tax are actually (Total - Tax) and (Tax)
-            # In Case 03: pre=29545, tax=29545, total=32499 -> wrong.
-            # But maybe we can find 2,954 somewhere?
-            
-            # Step: scan block again for a number 'x' such that pre + x = total or x + tax = total
+            # Scan the block for x with pre + x = total or x + tax = total
             scan_lines = blocks["table"] + blocks["total"]
             all_block_nums = []
             for line in scan_lines:
@@ -5494,19 +5159,14 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
                             pre = v
                             break
 
-
-    # FINAL: reject totalAmount that looks like a year (1900-2100, integer)
-    # These come from text like "ICC 2020" or "April 24, 2024"
+    # Reject year-like totalAmount (e.g. from "ICC 2020", "April 24, 2024")
     if invoice.totalAmount and invoice.totalAmount == int(invoice.totalAmount):
         if 1900 <= invoice.totalAmount <= 2100:
             invoice.totalAmount = None
             invoice.invoiceTotalInWord = None
 
-    # ===== Fallback: derive tax fields from item-level data when total block is empty =====
-    # Change 1: Extended to multi-item cases (was single-item only).
-    # Handles GTGT template invoices where tax data is only in the item table.
+    # Derive tax fields from item-level data when the total block is empty (GTGT template invoices)
     if invoice.itemList:
-        # Derive preTaxPrice from sum of item amounts
         if not invoice.preTaxPrice:
             _item_sum = sum(it.amount or 0 for it in invoice.itemList)
             if _item_sum > 0:
@@ -5515,9 +5175,7 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
         if (invoice.preTaxPrice and invoice.totalAmount and not invoice.taxAmount
                 and invoice.preTaxPrice > invoice.totalAmount):
             invoice.preTaxPrice = invoice.totalAmount
-        # Sanity check: if preTaxPrice is suspiciously small vs totalAmount (< 5%),
-        # it likely came from garbage item data (e.g. column header numbers like "6=4x5").
-        # In that case, use totalAmount as preTaxPrice for sales invoices.
+        # preTaxPrice < 5% of totalAmount likely comes from garbage item data (e.g. "6=4x5" headers): use totalAmount
         if (invoice.preTaxPrice and invoice.totalAmount
                 and invoice.preTaxPrice < invoice.totalAmount * 0.05
                 and not invoice.taxAmount):
@@ -5525,7 +5183,6 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             # For "Hóa đơn bán hàng" (sales invoice) or when no tax info exists
             if 'bán hàng' in _inv_name or not invoice.taxPercent:
                 invoice.preTaxPrice = invoice.totalAmount
-        # Derive taxAmount from totalAmount - preTaxPrice
         if not invoice.taxAmount and invoice.totalAmount and invoice.preTaxPrice:
             _tax_calc = invoice.totalAmount - invoice.preTaxPrice
             if _tax_calc > 0:
@@ -5537,13 +5194,13 @@ def parse_invoice_block_based(raw_text: str) -> Invoice:
             if _tax_pct_m:
                 invoice.taxPercent = _tax_pct_m.group(1) + '%'
 
-    # Change 5: Derive taxPercent from taxAmount/preTaxPrice when both are available
+    # Derive taxPercent from taxAmount/preTaxPrice when both are available
     if not invoice.taxPercent and invoice.taxAmount and invoice.preTaxPrice and invoice.preTaxPrice > 0:
         _calc_pct = round(invoice.taxAmount / invoice.preTaxPrice * 100)
         if _calc_pct in (1, 2, 3, 5, 8, 10, 15, 20):  # Common VAT rates worldwide
             invoice.taxPercent = f"{_calc_pct}%"
 
-    # Change 3: For commercial invoices with no tax info, preTaxPrice = totalAmount
+    # Commercial invoices without tax info: preTaxPrice = totalAmount
     if not invoice.preTaxPrice and invoice.totalAmount and not invoice.taxAmount:
         invoice.preTaxPrice = invoice.totalAmount
 

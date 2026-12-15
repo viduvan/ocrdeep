@@ -1,6 +1,6 @@
 import json
 import time
-from src.vllm_service import get_vllm_client
+from src.clients.vllm import get_vllm_client
 from src import config
 
 
@@ -14,11 +14,10 @@ def semantic_refine(raw_text: str, invoice: dict) -> dict:
         if v in (None, "", []) and k != "itemList"
     ]
 
-    # Không cần semantic
     if not missing_fields:
         return invoice_dict
 
-    # Quá nhiều field thiếu → không semantic (tránh hallucination)
+    # Too many missing fields: skip to avoid hallucination
     if len(missing_fields) > len(invoice_dict) * 0.5:
         return invoice_dict
 
@@ -58,7 +57,6 @@ Current JSON:
 
         patch = json.loads(content)
 
-        # merge patch
         for k, v in patch.items():
             if k in invoice_dict and invoice_dict[k] in (None, "", []):
                 invoice_dict[k] = v

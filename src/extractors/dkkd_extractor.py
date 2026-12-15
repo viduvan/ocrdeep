@@ -1,26 +1,12 @@
-"""
-LLM-based extractor for Vietnamese Business Registration Certificate (Giấy ĐKKD).
-Uses FPT Cloud Qwen3-32B to extract structured data from OCR text.
-
-Usage:
-    from src.extractors.dkkd_extractor import extract_dkkd_llm
-    result = extract_dkkd_llm(raw_text)
-"""
-import json
-import re
-import time
+"""Business registration (ĐKKD) field extraction from OCR text with the FPT LLM."""
 import logging
 from typing import Optional
 
-import openai
-from openai import OpenAI
-
-from src import config
+from src.clients import fpt
+from src.clients.fpt import parse_json_response, update_last_status
 
 logger = logging.getLogger(__name__)
 
-
-# ── System Prompt ─────────────────────────────────────────────────────────────
 DKKD_SYSTEM_PROMPT = """You are an expert Vietnamese business registration certificate (Giấy đăng ký kinh doanh - ĐKKD) data extractor.
 Your task is to extract structured data from OCR text of Vietnamese business registration certificates.
 
@@ -196,162 +182,51 @@ Return a JSON object with these exact fields (use null for missing values):
 IMPORTANT: Return ONLY the JSON object. No markdown, no code fences, no explanation."""
 
 
-def _get_fpt_client() -> OpenAI:
-    """Create OpenAI-compatible client for FPT Cloud."""
-    api_key = config.FPT_API_KEY
-    if not api_key:
-        raise ValueError(
-            "FPT_API_KEY not set. Export it or add to .env file: FPT_API_KEY='your-key'"
-        )
-    return OpenAI(
-        base_url=config.FPT_API_BASE,
-        api_key=api_key,
-        timeout=config.FPT_TIMEOUT,
-    )
-
-
-def _clean_json_response(text: str) -> str:
-    """Strip markdown fences and thinking tags from LLM response."""
-    # Remove <think>...</think> blocks (Qwen3 thinking mode)
-    text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL)
-    text = text.strip()
-
-    # Remove markdown code fences
-    if text.startswith("```"):
-        text = re.sub(r'^```(?:json)?\s*\n?', '', text)
-        text = re.sub(r'\n?```\s*$', '', text)
-
-    return text.strip()
-
-
-def _parse_llm_json(raw_response: str) -> Optional[dict]:
-    """Parse LLM response into dict, handling common issues."""
-    cleaned = _clean_json_response(raw_response)
-
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError as e:
-        logger.warning(f"[DKKD-LLM] JSON parse failed: {e}")
-        logger.debug(f"Raw response (first 500 chars): {cleaned[:500]}")
-
-        # Try to extract JSON object from the response
-        match = re.search(r'\{[\s\S]*\}', cleaned)
-        if match:
-            try:
-                return json.loads(match.group())
-            except json.JSONDecodeError:
-                pass
-
-        return None
-
-
 def extract_dkkd_llm(
     raw_text: str,
-    model: str = None,
+    model: Optional[str] = None,
     temperature: float = 0.0,
     max_tokens: int = 4096,
 ) -> Optional[dict]:
-    """
-    Extract business registration fields from OCR text using FPT Cloud LLM.
-
-    Args:
-        raw_text: OCR text from DeepSeek-OCR (all pages combined, with --- PAGE N --- markers)
-        model: Override model name (default: FPT_MODEL from config)
-        temperature: LLM temperature (0.0 = deterministic)
-        max_tokens: Max output tokens
-
-    Returns:
-        dict with BusinessRegistration fields, or None if extraction failed.
-        Returns None on ANY error — caller should fallback to regex parser.
-    """
-    model = model or config.FPT_MODEL
-    text_len = len(raw_text)
-
+    """Return ĐKKD fields as a dict, or None on any failure (caller falls back to regex)."""
     user_content = (
         "Extract business registration data from this Vietnamese ĐKKD OCR text:\n\n"
         f"{raw_text}"
     )
-
-    start_time = time.time()
-
-    try:
-        client = _get_fpt_client()
-
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": DKKD_SYSTEM_PROMPT},
-                {"role": "user", "content": user_content},
-            ],
-            temperature=temperature,
-            max_tokens=max_tokens,
-            top_p=1,
-            stream=False,
-        )
-
-        latency = time.time() - start_time
-
-        raw_response = response.choices[0].message.content
-        if not raw_response:
-            logger.error(
-                f"[DKKD-LLM] Empty response from {model} "
-                f"(latency={latency:.1f}s, input={text_len} chars)"
-            )
-            return None
-
-        result = _parse_llm_json(raw_response)
-        if result is None:
-            logger.warning(
-                f"[DKKD-LLM] JSON parse failed — model={model}, "
-                f"latency={latency:.1f}s, response_preview={raw_response[:200]}"
-            )
-            return None
-
-        logger.info(
-            f"[DKKD-LLM] Extraction OK — model={model}, latency={latency:.1f}s, "
-            f"maSoDN={result.get('maSoDoanhNghiep')}, "
-            f"tenDN={result.get('tenDoanhNghiep')}, "
-            f"nguoiDDPL={len(result.get('nguoiDaiDienPhapLuat', []))}, "
-            f"thanhVienGV={len(result.get('thanhVienGopVon', []))}"
-        )
-        return result
-
-    except ValueError as e:
-        logger.error(f"[DKKD-LLM] API key not configured: {e}")
+    raw = fpt.chat(
+        system_prompt=DKKD_SYSTEM_PROMPT,
+        user_content=user_content,
+        model=model,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        tag="[DKKD-LLM]",
+    )
+    if raw is None:
         return None
-    except openai.AuthenticationError as e:
-        logger.error(f"[DKKD-LLM] Auth failed (key expired/invalid) — base_url={config.FPT_API_BASE}: {e}")
+
+    result = parse_json_response(raw, tag="[DKKD-LLM]")
+    if result is None:
+        update_last_status(llm_status="json_parse_failed")
+        logger.warning(f"[DKKD-LLM] JSON parse failed — input={len(raw_text)} chars, "
+                       f"response_preview={raw[:200]}")
         return None
-    except openai.APIConnectionError as e:
-        logger.error(f"[DKKD-LLM] Connection failed to {config.FPT_API_BASE}: {e}")
-        return None
-    except openai.APITimeoutError as e:
-        latency = time.time() - start_time
-        logger.error(f"[DKKD-LLM] Timeout after {latency:.1f}s (limit={config.FPT_TIMEOUT}s) — model={model}: {e}")
-        return None
-    except openai.RateLimitError as e:
-        logger.error(f"[DKKD-LLM] Rate limit exceeded — model={model}: {e}")
-        return None
-    except Exception as e:
-        latency = time.time() - start_time
-        logger.error(
-            f"[DKKD-LLM] Unexpected error — {type(e).__name__}: {e} "
-            f"(model={model}, latency={latency:.1f}s)"
-        )
-        return None
+
+    logger.info(
+        f"[DKKD-LLM] Extraction OK — maSoDN={result.get('maSoDoanhNghiep')}, "
+        f"tenDN={result.get('tenDoanhNghiep')}, "
+        f"nguoiDDPL={len(result.get('nguoiDaiDienPhapLuat', []) or [])}, "
+        f"thanhVienGV={len(result.get('thanhVienGopVon', []) or [])}"
+    )
+    return result
 
 
 def extract_dkkd_llm_to_pydantic(raw_text: str, **kwargs):
-    """
-    Extract business registration data and return as Pydantic BusinessRegistration model.
-    Falls back to None if extraction or validation fails.
-    """
+    """Like extract_dkkd_llm but returns a BusinessRegistration model (None on failure)."""
     from src.schemas.business_registration import BusinessRegistration
 
     result = extract_dkkd_llm(raw_text, **kwargs)
     if result is None:
         return None
-
     try:
         return BusinessRegistration(**result)
     except Exception as e:
