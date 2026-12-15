@@ -21,6 +21,27 @@ Nhật ký này ghi lại công việc đã xong, quyết định đã chốt v�
 
 ## Nhật ký
 
+### 2026-12-15 — Trade API: 7 endpoint xong (Task 5–11), coordinator PASS cả 7
+- Workflow `wf_28307c9c-f71`: 7 agent build song song, 1 coordinator review. Coordinator sửa `CommercialInvoiceItem.lineNo` thành Number để khớp Excel.
+- Sau review, core sửa thêm: `doc_type_warning` lấy tiêu đề xuất hiện sớm nhất và so khớp nguyên từ (trước đó BOE upload vào API B/L không bị cảnh báo); khung JSON trong prompt bỏ dấu " - " thừa; thêm `finalize_invoice_data` public cho API VAT.
+- Kiểm chứng (**đã đo**, local, LLM mock): `pytest tests/trade` 185 pass; app có đủ 7 `/trade/*` và các route `/ocr-*` cũ.
+- Còn lại: chất lượng thật chưa đo (cần FPT key, Task 13 trên VM); mask PII (Task 12); tài liệu FE (Task 14); các câu hỏi BA (VND suy từ "đồng", Line No. bắt buộc, S/O No. = Booking No.?, tradeTerm vs incoterms).
+
+### 2026-12-15 — Trade API: core xong, 7 API đang làm song song (multi-agent)
+- Quyết định của người dùng: làm API song song trong lúc BA chốt trường; **hoãn** kiểm tra chữ ký số PDF; schema phẳng theo `Invoice`, các dòng lặp nằm trong `itemList`; tách logic VAT/Commercial của `/ocr-invoice` thành 2 API mới.
+- Core `src/trade/core/*`, `src/api/routes/trade.py`, `tests/trade/*` (fixture chép từ 7 ảnh mẫu): 65 test pass (**đã đo** local, LLM mock). `/ocr-invoice` giữ hành vi mặc định (test override prompt).
+- 2 test `tests/test_dkkd.py::TestSchema` fail từ trước, không liên quan (đã kiểm tra bằng git stash).
+- Chưa commit.
+
+### 2026-12-15 — Excel v4 theo review của người dùng
+- `FPTIS_Tradelink_Data_Field_List_v4.xlsx` dựng từ v3 người dùng đã sửa: các dòng đã xóa (BL 8 dòng, CO 3 dòng) không thêm lại; AUTHENTICATION trả về 4 trường gốc trên mọi sheet; INV_VAT = schema `Invoice`/`InvoiceItem` hiện có (36 trường); cột K đánh giá khả thi từng trường tách so với ảnh mẫu.
+- Plan `plans/2026-12-15-trade-documents-api.md` cập nhật theo v4: auth 4 trường; VAT dùng lại `Invoice` + regex fallback; bỏ các trường đã xóa khỏi Task 8 và Task 10.
+
+### 2026-12-15 — Phân tích trường chứng từ Tradelink + plan API theo loại chứng từ
+- Đối chiếu `FPTIS_Tradelink_Data_Field_List_v2.xlsx` với 7 chứng từ mẫu. Tạo `FPTIS_Tradelink_Data_Field_List_v3.xlsx`: thêm trường thiếu (xanh lá), tách trường gộp (cam), thêm sheet mới `INV_VAT`, ghi lý do ở cột J. File này chờ BA/BIDV xác nhận.
+- Quyết định (người dùng chốt): **mỗi loại chứng từ có 1 API riêng**, FE chọn loại chứng từ, không tự động phân loại. Hóa đơn tách thành 2 API: VAT invoice và Commercial invoice.
+- Plan: `plans/2026-12-15-trade-documents-api.md` (14 task). Chưa bắt đầu code.
+
 ### 2026-12-15 — Thiết lập theo dõi tiến độ
 - Dựng graph bằng graphify: 3.350 node, 3.939 cạnh, 70 community, nằm trong `graphify-out/` (đã thêm vào gitignore).
 - Tạo file nhật ký này và plan `plans/2026-12-14-ocr-latency.md`.
@@ -55,3 +76,9 @@ Nhật ký này ghi lại công việc đã xong, quyết định đã chốt v�
 - [ ] (Tùy chọn) Rút ngắn prompt FPT (hiện khoảng 4,8k token/hóa đơn) để tăng số hóa đơn xử lý được mỗi phút.
 - [ ] (Tùy chọn) Tăng tốc đường scan (OCR 14s/trang).
 - [ ] (Tùy chọn) Nâng gói FPT nếu cần hơn khoảng 18 hóa đơn/phút.
+
+## 2026-12-15 — VAT prompt dùng chung build_system_prompt
+- `prompting.py`: thêm `common_rules(locale)` ("intl" | "vn"), `build_system_prompt(..., locale=, field_hints=)`. `COMMON_RULES` giữ nguyên; 6 prompt còn lại không đổi (so sánh từng byte).
+- `vat_invoice/prompt.py`: TITLE + DOC_RULES (14 rule VAT) + FIELD_HINTS; skeleton sinh từ `Invoice`. 10.902 → 6.556 ký tự. Bỏ `/no_think` (giống 6 loại kia).
+- Tests: 187 passed. Chưa đo chất lượng LLM thật (Task 13).
+- Thêm `/no_think` vào `_OUTPUT_RULE` (trước dòng IMPORTANT, như prompt legacy) → áp dụng cho cả 7 loại. Test mới kiểm tra mọi spec trong REGISTRY. 188 passed.
