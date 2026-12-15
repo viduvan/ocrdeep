@@ -26,6 +26,7 @@ MULTIPAGE_OCR_TIMEOUT_SECONDS = 60
 USE_PDF_TEXT_LAYER_INVOICE = _flag("USE_PDF_TEXT_LAYER_INVOICE", True)
 USE_PDF_TEXT_LAYER_DKKD = _flag("USE_PDF_TEXT_LAYER_DKKD", True)
 PDF_TEXT_MIN_CHARS = _int("PDF_TEXT_MIN_CHARS", 150)
+USE_PDF_TEXT_LAYER_TRADE = _flag("USE_PDF_TEXT_LAYER_TRADE", True)
 
 # Concurrency
 OCR_MAX_PARALLEL = _int("OCR_MAX_PARALLEL", 32)  # in-flight requests to vLLM
@@ -42,3 +43,6 @@ FPT_MAX_RETRIES = _int("FPT_MAX_RETRIES", 1)
 # Client-side guard, a bit under the key's plan (Default: 100k TPM, 50 RPM)
 FPT_TPM_LIMIT = _int("FPT_TPM_LIMIT", 90000)
 FPT_RPM_LIMIT = _int("FPT_RPM_LIMIT", 45)
+
+# Trade documents (/trade/*)
+TRADE_LLM_MAX_TOKENS = _int("TRADE_LLM_MAX_TOKENS", 6144)

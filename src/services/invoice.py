@@ -43,14 +43,25 @@ def _regex_extract(raw_text: str, zoom_text: str) -> Invoice:
     return Invoice(**_finalize(invoice.model_dump(), "FALLBACK"))
 
 
-def process_invoice_page(raw_text: str, zoom_text: str = "", page_label: str = "single") -> Tuple[Invoice, Dict[str, Any]]:
+def finalize_invoice_data(data: Dict[str, Any], tag: str) -> Dict[str, Any]:
+    """Public form of _finalize (date normalisation, total from amount in words) for the /trade invoice APIs."""
+    return _finalize(data, tag)
+
+
+def regex_extract(raw_text: str, zoom_text: str = "") -> Invoice:
+    """Regex-only invoice extraction (the /ocr-invoice fallback), reused by /trade/commercial-invoice."""
+    return _regex_extract(raw_text, zoom_text)
+
+
+def process_invoice_page(raw_text: str, zoom_text: str = "", page_label: str = "single",
+                         system_prompt: Optional[str] = None) -> Tuple[Invoice, Dict[str, Any]]:
     """Extract one page with the LLM; fall back to the regex parser on any failure.
 
     metadata: extraction_method (llm | regex_fallback), validation, llm status,
-    and fallback_reason when the regex parser was used.
+    and fallback_reason when the regex parser was used. system_prompt overrides the default invoice prompt.
     """
     metadata: Dict[str, Any] = {"extraction_method": "llm", "validation": {}}
-    llm_result = extract_invoice_llm(raw_text, zoom_text)
+    llm_result = extract_invoice_llm(raw_text, zoom_text, system_prompt=system_prompt)
     metadata["llm"] = pop_last_status()
 
     if llm_result is not None:

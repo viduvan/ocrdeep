@@ -196,14 +196,18 @@ def extract_invoice_llm(
     model: Optional[str] = None,
     temperature: float = 0.0,
     max_tokens: int = 4096,
+    system_prompt: Optional[str] = None,
 ) -> Optional[dict]:
-    """Return invoice fields as a dict, or None on any failure (caller falls back to regex)."""
+    """Return invoice fields as a dict, or None on any failure (caller falls back to regex).
+
+    system_prompt: override SYSTEM_PROMPT (the /trade VAT and commercial invoice endpoints pass their own).
+    """
     user_content = f"Extract invoice data from this OCR text:\n\n{raw_text}"
     if zoom_text and zoom_text.strip():
         user_content += f"\n\n--- ADDITIONAL HEADER DETAIL (ZOOMED-IN) ---\n{zoom_text}"
 
     raw = fpt.chat(
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=system_prompt or SYSTEM_PROMPT,
         user_content=user_content,
         model=model,
         temperature=temperature,

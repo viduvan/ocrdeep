@@ -6,7 +6,7 @@ from src.logging_setup import setup_logging
 
 setup_logging()
 
-from src.api.routes import bol, cccd, dkkd, invoice, system  # noqa: E402
+from src.api.routes import bol, cccd, dkkd, invoice, system, trade  # noqa: E402
 from src.api.uploads import TEMP_ROOT  # noqa: E402
 
 app = FastAPI(
@@ -14,7 +14,7 @@ app = FastAPI(
     description="FastAPI wrapper for local Vision OCR",
     version="1.0.0",
 )
-for module in (system, invoice, cccd, bol, dkkd):
+for module in (system, invoice, cccd, bol, dkkd, trade):
     app.include_router(module.router)
 
 
