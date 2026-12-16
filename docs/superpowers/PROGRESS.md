@@ -82,3 +82,14 @@ Nhật ký này ghi lại công việc đã xong, quyết định đã chốt v�
 - `vat_invoice/prompt.py`: TITLE + DOC_RULES (14 rule VAT) + FIELD_HINTS; skeleton sinh từ `Invoice`. 10.902 → 6.556 ký tự. Bỏ `/no_think` (giống 6 loại kia).
 - Tests: 187 passed. Chưa đo chất lượng LLM thật (Task 13).
 - Thêm `/no_think` vào `_OUTPUT_RULE` (trước dòng IMPORTANT, như prompt legacy) → áp dụng cho cả 7 loại. Test mới kiểm tra mọi spec trong REGISTRY. 188 passed.
+
+## 2026-12-16 — E2E thật trên VM (FPT gemma-4-31B-it), chỉnh prompt 7 loại
+- 62 file mẫu từ ~/Documents/OCR (BOE 2, BC 2, CO 3, BL 15, PL 10, CI 16, VAT 14), 4 vòng chạy; deploy = rsync src/trade/ + restart ocr-api-model.
+- Sửa prompt: CO (certificateNo từ Reference No., certificateDate fallback box 12, referenceNo, bỏ filler ***), VAT (phone/email/bank chỉ từ khối người bán, "," = thập phân khớp parse_vn_amount, productCode), PL (lineNo, totalPackages, unit vs packingType, giá trị gộp, consignee/vessel), CI (lcNo "Credit Number", shippingMarks, dòng tham chiếu, ô trống = null, hsCode ngoài bảng, consignee "Ship To"), BL (marks, carrier SCAC, signedAs, deliveryAgent, blNo, originals, shipper chỉ từ khối có nhãn); common rule 3 thêm "dotted blanks"; hint authorizedSignatory (PL/CI/BC).
+- Còn mở: LLM không ổn định dù temperature=0 (vd TL_139 date 10→18/06); CI per_page tách hóa đơn nhiều trang; nhiều câu hỏi BA (xem báo cáo trong hội thoại).
+- Bộ 5 chứng từ KC Hà Tĩnh (BOE/BL/CO/CI/PL, có chữ ký số BIDV):
+  - Bug: OCR olmOCR bị cắt ở max_tokens=2048 (B/L 12 container mất phần cuối: Place of issue, originals, carrier). Fix: `TRADE_OCR_MAX_TOKENS=4096` (chỉ /trade/*, legacy giữ 2048) + log cảnh báo khi finish_reason=length (src/clients/vllm.py, src/services/ocr.py, src/config.py, pipeline.py).
+  - Prompt: common rule 9 cấm lấy ngày/tên từ khối chữ ký số; BOE drawer ≠ "charged to account of"; PL tách vessel/voyage.
+  - Hạn chế OCR (chưa xử lý): olmOCR bỏ letterhead (địa chỉ người bán) và vùng header bị chữ ký số đè (CI No./Date, CO Date); header zoom thử không cải thiện.
+- Hồi quy vòng 5 (62 file): không có regression do prompt; khác biệt còn lại là dao động LLM/OCR giữa các lần chạy.
+- DEFERRED (2026-12-16, user quyết định): olmOCR bỏ letterhead + vùng header bị chữ ký số đè (địa chỉ người bán CO/CI/PL, CI No./Date, CO Date). Chưa xử lý; header zoom đã thử, không cải thiện.

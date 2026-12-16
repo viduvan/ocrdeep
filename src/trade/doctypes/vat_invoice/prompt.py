@@ -22,6 +22,8 @@ DOC_RULES = """
    If "Tên đơn vị" is blank, use "Họ tên người mua" as buyerName.
 6. sellerTaxCode / buyerTaxCode: the "Mã số thuế" / "MST" next to that party's name. Do NOT use the MST of
    "Đơn vị cung cấp hóa đơn điện tử" (the e-invoice provider). Remove spaces, KEEP hyphens ("0300942001-021").
+   Seller phone/email/bank come ONLY from the seller block, never from footer lines ("Khởi tạo từ phần mềm ...",
+   "Đơn vị cung cấp ...", "Hotline", "Tra cứu hóa đơn"); if the seller block has none, return null.
 7. sellerBank / buyerBank: bank NAME only (e.g. "Ngân hàng MSB - Chi nhánh Đống Đa"); the number goes in *BankAccountNumber.
 8. paymentMethod: the "Hình thức thanh toán" value, e.g. "TM/CK", "Chuyển khoản", "Tiền mặt".
 9. itemList: one row per goods line; productName is required. amount = "Thành tiền" (pre-tax);
@@ -37,7 +39,8 @@ DOC_RULES = """
 13. Multi-page files: different pages may be different invoices. Extract from PAGE 1 only.
 14. VND amounts are whole numbers:
     - "4.463.014" -> 4463014; a lone dot-number such as "399.585" is 399585, NEVER 399.585.
-    - In amount/price columns a ",00" or ",000" tail continues the thousands: "3.848,00" -> 3848000, "30.555,000" -> 30555000.
+    - In amount/price columns "," is the decimal mark: "49.000,00" -> 49000, "10.185,19" -> 10185.19.
+      Only when quantity x unitPrice is then ~1000x off from amount, read a ",000" tail as thousands ("30.555,000" -> 30555000).
     - In the quantity column the comma is a decimal mark: "30,00" -> 30.
     - Check each row: quantity x unitPrice must be close to amount (2500 x 12222 -> 30555000, not 30555).
 """
@@ -60,6 +63,7 @@ FIELD_HINTS = {
     "taxAmount": "0 if tax is 0% or KCT",
     "totalAmount": "'Tổng cộng tiền thanh toán'",
     "invoiceTotalInWord": "total in words, as printed",
+    "itemList[].productCode": "'Mã số' / 'Mã hàng'; join wrapped lines with no space",
     "itemList[].amount": "pre-tax 'Thành tiền'",
     "itemList[].payment": "row total after tax",
 }

@@ -17,7 +17,9 @@ DOC_RULES = """- The title may read "BILL OF EXCHANGE" or "HỐI PHIẾU" (also 
 - "To: XXXX": XXXX is the SWIFT/BIC of the drawee (draweeSwift); the next line is draweeName, the remaining
   lines of that block are draweeAddress.
 - The unlabelled company block in the right column (beside "To:", above "Authorised signature") is the drawer
-  (drawerName, drawerAddress). Do not mix its lines into the drawee block.
+  (drawerName, drawerAddress). Do not mix its lines into the drawee block. Otherwise the drawer is the company
+  printed in the signature block at the bottom (or the letterhead). "VALUE RECEIVED AND CHARGED ... TO (THE)
+  ACCOUNT OF X" names the account party (the L/C applicant): X is NEVER the drawer or the drawee.
 - authorizedSignatory: only a printed name/title; the label "Authorised signature(s)" alone -> null."""
 
 SYSTEM_PROMPT = build_system_prompt(TITLE, BillOfExchange, DOC_RULES)

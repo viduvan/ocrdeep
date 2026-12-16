@@ -38,8 +38,8 @@ class PackingList(BaseModel):
     portOfLoading: TradeText = tf("Port of loading")
     portOfDischarge: TradeText = tf("Port of discharge / delivery")
     blNo: TradeText = tf("B/L No.")
-    vesselName: TradeText = tf("Ocean vessel")
-    voyageNo: TradeText = tf("Voyage No.")
+    vesselName: TradeText = tf("Ocean vessel", hint="name only; 'NORTHERN GUARD 642S' -> 'NORTHERN GUARD'")
+    voyageNo: TradeText = tf("Voyage No.", hint="last token with digits of the vessel line, e.g. '642S'")
     tradeTerm: TradeText = tf("Trade term", hint="Incoterm with its place as printed, e.g. 'CIF OSAKA, JAPAN'")
     quantityTolerance: TradeText = tf("Quantity tolerance", hint="the full tolerance sentence")
     itemList: List[PackingListItem] = Field(default_factory=list)
@@ -50,4 +50,5 @@ class PackingList(BaseModel):
     totalMeasurement: TradeNumber = tf("Total measurement (CBM)")
     containerTypeQuantity: TradeText = tf("Container type & quantity", hint="e.g. 2 x 40'")
     shippingMarks: TradeText = tf("Shipping marks")
-    authorizedSignatory: TradeText = tf("Authorized signatory name & title")
+    authorizedSignatory: TradeText = tf("Authorized signatory name & title",
+        hint="person name/title printed at the signature; not the 'For and on behalf of' company or a bare label such as 'AUTHORIZED SIGNATORY'")
