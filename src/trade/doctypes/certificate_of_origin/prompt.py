@@ -6,8 +6,7 @@ TITLE = "CERTIFICATE OF ORIGIN"
 DOC_RULES = """1. countryOfOrigin: from the sentence "THE ORIGIN OF ... IS <COUNTRY>" or the origin box; copy the country only.
 2. Digital-signature boxes overlap the content: ignore every line of them (Người ký, Tổ chức, Ngày ký, Signed by,
    Signed Date, Certificate Authority). Never use their dates or names for any field. certificateDate is the
-   document's own date (e.g. "DATE: 20 Oct 2026"), not the signing date. If the C/O has no date of its own,
-   certificateDate = the certification date of box 12 (the issuing date of the certificate).
+   document's own date (e.g. "DATE: 20 Oct 2026"), not the signing date.
 3. Self-issued C/O (exporter's own letterhead, no numbered boxes): exporterName and exporterAddress come from the
    letterhead; certifyingAuthorityName is null unless a chamber or ministry certifies it.
 4. formType: printed form name such as FORM E, FORM D, FORM AK, FORM B; null if none is printed.
@@ -21,6 +20,8 @@ DOC_RULES = """1. countryOfOrigin: from the sentence "THE ORIGIN OF ... IS <COUN
 10. certificateNo: the value after "Certificate No.". Preferential forms (FORM E, D, AK, AJ, ...) print it as
    "Reference No." -> put that value in certificateNo and in referenceNo. Any other printed serial or reference
    number (e.g. a second number under the certificate number) goes in referenceNo.
-11. productName: drop filler lines of "*", "-" or "=" and the "HS CODE: ..." text (that goes in hsCode)."""
+11. productName: drop filler lines of "*", "-" or "=" and the "HS CODE: ..." text (that goes in hsCode).
+12. certificateDate when the C/O prints no date of its own (FORM E/D/AK, chamber C/Os): use the date of box 12
+   "Certification" (e.g. "Hefei, China, DEC. 17, 2025" -> 17/12/2025). It is never null when box 12 has a date."""
 
 SYSTEM_PROMPT = build_system_prompt(TITLE, CertificateOfOrigin, DOC_RULES)

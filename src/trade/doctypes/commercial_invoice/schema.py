@@ -54,7 +54,7 @@ class CommercialInvoice(BaseModel):
     totalQuantity: TradeNumber = tf("Total quantity")
     totalAmount: TradeNumber = tf("Total amount", required=True)
     currency: TradeText = tf("Currency", required=True, hint="ISO code, e.g. USD")
-    invoiceTotalInWord: TradeText = tf("Amount in words", hint="as printed, including the currency words")
+    invoiceTotalInWord: TradeText = tf("Amount in words", hint="as printed, including 'SAY' and the currency words")
     remarks: TradeText = tf("Remarks / Certification statement")
     authorizedSignatory: TradeText = tf("Authorized signatory name & title",
         hint="person name/title printed at the signature; not the 'For and on behalf of' company or a bare label such as 'AUTHORIZED SIGNATORY'")

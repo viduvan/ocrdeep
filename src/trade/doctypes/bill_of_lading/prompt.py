@@ -33,7 +33,8 @@ DOC_RULES = """
     "Agent at destination" or "Bill of Lading must be surrendered to". "Forwarding Agent" and "Export references"
     are NOT the delivery agent.
 12. Never use shipping marks, "P/NO", S/O No., file or reference numbers as blNo. totalPackagesInWords: only the
-    "Total number of containers or packages (in words)" box or a "SAY ... ONLY" phrase, never a goods line.
+    "Total number of containers or packages (in words)" box or a "SAY ... ONLY" phrase (keep "SAY" as printed),
+    never a goods line.
     Total grossWeight: from the gross weight column or a total labelled gross, never a weight inside the goods text.
 13. shipper / consignee / notifyParty come only from their own labelled blocks. A "Shipping agent references" or
     "Export references" block is not the shipper; if the shipper block is blank or missing, return null.
