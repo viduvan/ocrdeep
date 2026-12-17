@@ -93,3 +93,10 @@ Nhật ký này ghi lại công việc đã xong, quyết định đã chốt v�
   - Hạn chế OCR (chưa xử lý): olmOCR bỏ letterhead (địa chỉ người bán) và vùng header bị chữ ký số đè (CI No./Date, CO Date); header zoom thử không cải thiện.
 - Hồi quy vòng 5 (62 file): không có regression do prompt; khác biệt còn lại là dao động LLM/OCR giữa các lần chạy.
 - DEFERRED (2026-12-16, user quyết định): olmOCR bỏ letterhead + vùng header bị chữ ký số đè (địa chỉ người bán CO/CI/PL, CI No./Date, CO Date). Chưa xử lý; header zoom đã thử, không cải thiện.
+
+## 2026-12-16 — Bộ đáp án chuẩn + script đánh giá
+- Golden: `~/Documents/OCR/_golden/<endpoint>/*.json` (67 file, 4 loại trừ; ngoài repo vì chứa dữ liệu công ty thật). Soạn bằng 5 agent, đối chiếu ảnh gốc; trường mơ hồ → `uncertain`, trường OCR không đọc được → `ocr_limited`.
+- Script: `scripts/eval_trade/run_eval.py` (gọi API N lần), `score.py` (acc / attain / filled / fp / stable theo endpoint và theo field). README trong thư mục.
+- Baseline (3 lần, 63 chứng từ): filled 95.1%, attain 99.3%, fp 0.6%, stable 99.6%. Khoảng trống chính là OCR (BL acc 91.4% vs attain 98.2%).
+- Sửa sau đo: CO rule 12 certificateDate từ box 12; giữ "SAY" trong amount/packages in words. Đo lại 3 lần: attain BL 98.2→98.3, CO 99.2→99.7, CI 99.1→99.5.
+- Câu hỏi BA: docs/superpowers/trade-ba-questions.md (33 câu).
