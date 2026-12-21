@@ -46,3 +46,5 @@ FPT_RPM_LIMIT = _int("FPT_RPM_LIMIT", 45)
 
 # Trade documents (/trade/*)
 TRADE_LLM_MAX_TOKENS = _int("TRADE_LLM_MAX_TOKENS", 6144)
+# olmOCR output budget for trade pages (default 2048 cut long B/L container tables; model len is 8192)
+TRADE_OCR_MAX_TOKENS = _int("TRADE_OCR_MAX_TOKENS", 4096)

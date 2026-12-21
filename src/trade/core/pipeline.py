@@ -91,7 +91,8 @@ def extract_document(file_path: str, filename: str, spec: DocSpec, ocr_mode: str
                      per_file_timeout: int) -> Dict[str, Any]:
     t0 = time.perf_counter()
     ocr = run_vision_ocr(file_path, ocr_mode=ocr_mode, pages=pages, timeout_seconds=per_file_timeout,
-                         allow_text_layer=config.USE_PDF_TEXT_LAYER_TRADE, with_header_zoom=spec.with_header_zoom)
+                         allow_text_layer=config.USE_PDF_TEXT_LAYER_TRADE, with_header_zoom=spec.with_header_zoom,
+                         max_tokens=config.TRADE_OCR_MAX_TOKENS)
     t_ocr = time.perf_counter() - t0
     raw_text = ocr.get("raw_text", "")
     indices = ocr.get("page_indices", [0])

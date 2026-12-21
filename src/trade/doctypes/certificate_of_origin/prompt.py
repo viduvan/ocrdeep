@@ -16,6 +16,12 @@ DOC_RULES = """1. countryOfOrigin: from the sentence "THE ORIGIN OF ... IS <COUN
    GROSS WEIGHT -> grossWeight of the goods row.
 7. vesselName: the vessel line exactly as printed (keep the voyage suffix, e.g. "NORTHERN GUARD 642S").
 8. countryOfDestination: only when a destination country/box is printed; do not derive it from the port.
-9. authorizedSignatoryName: the printed name under the exporter/authority signature, not the e-signature signer."""
+9. authorizedSignatoryName: the printed name under the exporter/authority signature, not the e-signature signer.
+10. certificateNo: the value after "Certificate No.". Preferential forms (FORM E, D, AK, AJ, ...) print it as
+   "Reference No." -> put that value in certificateNo and in referenceNo. Any other printed serial or reference
+   number (e.g. a second number under the certificate number) goes in referenceNo.
+11. productName: drop filler lines of "*", "-" or "=" and the "HS CODE: ..." text (that goes in hsCode).
+12. certificateDate when the C/O prints no date of its own (FORM E/D/AK, chamber C/Os): use the date of box 12
+   "Certification" (e.g. "Hefei, China, DEC. 17, 2025" -> 17/12/2025). It is never null when box 12 has a date."""
 
 SYSTEM_PROMPT = build_system_prompt(TITLE, CertificateOfOrigin, DOC_RULES)

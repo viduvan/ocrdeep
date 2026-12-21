@@ -33,4 +33,5 @@ class BeneficiaryCertificate(BaseModel):
     weightUnit: TradeText = tf("Weight unit", hint="KGS / MTS")
     hsCode: TradeText = tf("HS code")
     itemList: List[BeneficiaryCertificateItem] = Field(default_factory=list)
-    authorizedSignatory: TradeText = tf("Authorized signatory name & title")
+    authorizedSignatory: TradeText = tf("Authorized signatory name & title",
+        hint="person name/title printed at the signature; not the 'For and on behalf of' company or a bare label such as 'AUTHORIZED SIGNATORY'")

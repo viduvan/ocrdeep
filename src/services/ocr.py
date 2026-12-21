@@ -45,12 +45,13 @@ def ocr_bytes(image_bytes: bytes, timeout_seconds: int, max_tokens: Optional[int
     return ocr_image(image_bytes, timeout_seconds=timeout_seconds, max_tokens=max_tokens).strip()
 
 
-def _ocr_page(path: str, page_idx: int, is_pdf: bool, ocr_mode: str, timeout: int) -> Dict[str, Any]:
+def _ocr_page(path: str, page_idx: int, is_pdf: bool, ocr_mode: str, timeout: int,
+              max_tokens: Optional[int] = None) -> Dict[str, Any]:
     image_bytes = documents.extract_pdf_page_bytes(path, page_idx) if is_pdf else documents.get_image_bytes(path)
     guard = TableGuard(max_rows=150, max_consecutive_empty_rows=4) if ocr_mode == "markdown" else None
     timed_out = triggered = False
     try:
-        text = ocr_image(image_bytes, timeout_seconds=timeout)
+        text = ocr_image(image_bytes, timeout_seconds=timeout, max_tokens=max_tokens)
         if guard and text:
             text, triggered = guard.process(text)
     except OCRTimeoutError as e:
@@ -88,6 +89,7 @@ def run_vision_ocr(
     timeout_seconds: Optional[int] = None,
     allow_text_layer: bool = False,
     with_header_zoom: bool = False,
+    max_tokens: Optional[int] = None,
 ) -> Dict[str, Any]:
     """OCR the selected pages (text layer or VLM) with all VLM calls in parallel."""
     if documents.is_word(file_path):
@@ -119,7 +121,7 @@ def run_vision_ocr(
                 continue
             logger.info(f"[PDF_TEXT] page {idx + 1} -> VLM ({reason})")
         sources[idx] = "vlm"
-        page_jobs[idx] = OCR_POOL.submit(_ocr_page, file_path, idx, is_pdf, ocr_mode, timeout)
+        page_jobs[idx] = OCR_POOL.submit(_ocr_page, file_path, idx, is_pdf, ocr_mode, timeout, max_tokens)
         if with_header_zoom:
             zoom_jobs[idx] = OCR_POOL.submit(ocr_header, file_path, idx)
 

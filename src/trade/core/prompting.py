@@ -26,13 +26,15 @@ _RULES = """CRITICAL RULES:
 1. Copy names, numbers, codes and text EXACTLY as printed. Never calculate, estimate, translate or invent values.
 2. If a field is not on the document, or its label is printed but the value next to it is blank, return null.
    NEVER move the value of a neighbouring label or box into an empty field.
-3. Template placeholders such as [Invoice.No] or {{field}} are not values: return null.
+3. Template placeholders such as [Invoice.No] or {{field}} and dotted fill-in blanks ("........ LTD.",
+   "DATE: ......") are not values: return null.
 {date_rule}
 {number_rule}
 6. Text fields: one line; join multi-line addresses with ", ".
 7. A name field holds only the name; the address goes in the address field. Remove label prefixes ("To:", "Messrs.").
 8. Repeating rows (goods lines, containers) go in "itemList", one object per row, in document order.
-9. Ignore digital-signature boxes, stamps and watermarks (e.g. "Signed by ...", "Signed Date ...") unless a field asks for them.
+9. Ignore digital-signature boxes, stamps and watermarks ("Signed by", "Signed Date", "Ký bởi",
+   "Người ký", "Tổ chức", "Ngày ký"): never take any date, name or company from them for any field.
 10. The OCR text may contain "--- PAGE N ---" markers; all pages belong to the same document."""
 
 

@@ -80,6 +80,8 @@ def ocr_image(
     if not raw_output:
         logger.warning("olmOCR returned empty output")
         return ""
+    if getattr(response.choices[0], "finish_reason", None) == "length":
+        logger.warning(f"olmOCR output truncated at max_tokens={max_tokens or config.INFERENCE_PARAMS.get('max_tokens', 2048)}")
     text = _natural_text(raw_output)
     usage = getattr(response, "usage", None)
     logger.debug(f"olmOCR: {len(text)} chars in {elapsed:.1f}s (tokens: "
